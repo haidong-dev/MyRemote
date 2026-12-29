@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>MyRemote 远程桌面</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/style.css?v=55" />
+</head>
+<body>
+  <!-- Login -->
+  <section id="login-view" class="center-view">
+    <div class="card">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <h1>MyRemote</h1>
+      </div>
+      <p class="subtitle">远在千里，如在眼前。私有 WebRTC 远程桌面</p>
+      <form id="login-form">
+        <input id="pass-input" class="input" type="password" placeholder="输入访问密码" autocomplete="current-password" required />
+        <button class="btn btn-full" type="submit">进入控制台</button>
+      </form>
+      <div id="login-error" class="error-msg"></div>
+    </div>
+  </section>
+
+  <!-- Device Dashboard (Pre-Connect Masthead + Online Devices) -->
+  <section id="dash-view" class="dash-hub-view hidden">
+    <div class="dash-hub-ambient" aria-hidden="true"></div>
+    <div class="dash-hub-container">
+      <!-- 1. Signature Remote Mac Hero Masthead ("门头") -->
+      <div class="remote-masthead">
+        <div class="masthead-top">
+          <span id="ws-status" class="status-pill offline">连接信令中...</span>
+          <button id="logout-btn" class="masthead-icon-btn" type="button" title="退出登录">退出</button>
+        </div>
+
+        <div class="masthead-brand">
+          <div class="masthead-emblem" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2.5" y="4" width="19" height="13" rx="2.5"></rect>
+              <path d="M8 20h8"></path>
+              <path d="M12 17v3"></path>
+            </svg>
+          </div>
+          <div class="masthead-titles">
+            <h1>远程 Mac</h1>
+            <p class="masthead-eyebrow">REMOTE WORKSTATION · WEBRTC 60FPS</p>
+          </div>
+        </div>
+
+        <p class="masthead-slogan">无论身在何处，主力 Mac 始终在手边。</p>
+
+        <div class="masthead-tags">
+          <span>⚡ P2P 低延迟</span>
+          <span>🖥️ 2.5K 60fps</span>
+          <span>🔒 端到端加密</span>
+        </div>
+      </div>
+
+      <!-- Desktop-only brand (left of top nav) -->
+      <div class="desk-brand desk-only">
+        <span class="desk-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2.5"></rect><path d="M8 20h8"></path><path d="M12 17v3"></path></svg>
+        </span>
+        <span class="desk-brand-name">MyRemote</span>
+      </div>
+
+      <!-- Desktop-only hero -->
+      <div class="desk-hero desk-only">
+        <p class="desk-eyebrow">私有远程桌面 · PRIVATE REMOTE DESKTOP</p>
+        <h1 class="desk-headline">远在千里，<br /><span>如在眼前。</span></h1>
+        <p class="desk-lead">打开浏览器，就是你的工位。<br />点对点直连，画面、声音、文字与图片，如同坐在那台 Mac 前。</p>
+        <div class="desk-stats">
+          <div><strong>60<small>fps</small></strong><span>丝滑画面</span></div>
+          <div><strong>H.265</strong><span>硬件编码</span></div>
+          <div><strong>P2P</strong><span>端到端加密</span></div>
+        </div>
+      </div>
+
+      <!-- 2. Online Devices Card -->
+      <div class="devices-panel">
+        <div class="devices-panel-header">
+          <h2>在线设备</h2>
+          <span id="device-count-pill" class="devices-count-pill">检测中</span>
+        </div>
+        <div id="device-list" class="device-list">
+          <div class="empty-state">暂无在线 Mac 设备，请在被控端启动 mac-agent</div>
+        </div>
+      </div>
+
+      <!-- Desktop-only footer tips -->
+      <div class="desk-footer desk-only">
+        <div class="desk-tips">
+          <span><kbd>⌘V</kbd> 文字图片直接粘贴</span>
+          <span><kbd>拖拽</kbd> 文件直达远程桌面</span>
+          <span><kbd>→</kbd> 鼠标移到右边缘呼出工具栏</span>
+        </div>
+        <p class="desk-copy">MyRemote · 自研开源 · 你的桌面只属于你</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Remote Desktop View -->
+  <section id="remote-view" class="hidden">
+    <!-- Collapsed HUD pill (for distraction-free fullscreen on iPhone) -->
+    <button id="hud-toggle-pill" class="hud-pill hidden" type="button" title="展开控制栏">
+      <span id="pill-dot" class="pill-dot"></span>
+      <span id="pill-stat">控制</span>
+    </button>
+
+    <!-- Desktop auto-hide top notch handle & drag-drop file overlay -->
+    <div id="hud-top-notch" class="hud-top-notch hidden" title="移到此处展开控制栏"></div>
+    <div id="drop-overlay" class="drop-overlay hidden">
+      <div class="drop-card">📎 松手即可直贴到远程当前任务</div>
+    </div>
+
+    <div id="hud">
+      <span id="conn-badge" class="badge badge-connecting">连接中...</span>
+      <span id="stat-text" class="stat">-- ms · -- fps</span>
+      <button id="fs-btn" class="hud-btn" type="button">全屏</button>
+      <button id="uu-upload-btn" class="hud-btn" type="button" title="选择图片或文件，1 步直贴进远程 Mac 当前任务">传图/文件</button>
+      <button id="uu-tab-display" class="hud-btn uu-trigger" data-uu-tab="display" type="button">抽屉</button>
+      <button id="disconnect-btn" class="hud-btn danger" type="button">断开</button>
+      <input id="uu-file-input" type="file" multiple hidden />
+    </div>
+
+    <!-- Minimalist Single-Page Desktop Drawer (桌面极简 · 抽屉收纳) -->
+    <div id="uu-panel-backdrop" class="uu-panel-backdrop hidden">
+      <div id="uu-panel" class="uu-panel" role="dialog" aria-label="远程控制抽屉">
+        <div class="uu-panel-header">
+          <div class="uu-panel-tabs">
+            <span style="font-size:15px;font-weight:700;color:#0f172a;padding-left:4px;">控制抽屉</span>
+          </div>
+          <button id="uu-panel-close" class="uu-close-btn" type="button" aria-label="关闭">✕</button>
+        </div>
+
+        <div class="uu-section" data-uu-section="display">
+          <div class="uu-group">
+            <div class="uu-group-title">画质</div>
+            <div class="uu-seg-grid uu-col-2">
+              <button class="uu-seg-btn" data-uu-quality="low" type="button">流畅 · 4.2M</button>
+              <button class="uu-seg-btn active" data-uu-quality="ultra" type="button">原画 · 24M</button>
+            </div>
+          </div>
+
+          <div class="uu-group">
+            <div class="uu-group-title">远程鼠标光标</div>
+            <div class="uu-seg-grid uu-col-2">
+              <button class="uu-seg-btn active" data-uu-cursor="hide" type="button">隐藏远程光标（0延迟）</button>
+              <button class="uu-seg-btn" data-uu-cursor="show" type="button">显示远程光标</button>
+            </div>
+          </div>
+
+          <div class="uu-group">
+            <div class="uu-group-title">画面比例</div>
+            <div class="uu-seg-grid uu-col-2">
+              <button class="uu-seg-btn active" data-uu-aspect="native" type="button">原屏比例</button>
+              <button class="uu-seg-btn" data-uu-aspect="match" type="button">匹配本机比例</button>
+            </div>
+          </div>
+
+          <div class="uu-group">
+            <div class="uu-group-title">系统声音</div>
+            <div class="uu-seg-grid uu-col-2">
+              <button class="uu-seg-btn active" data-uu-audio="off" type="button">静音</button>
+              <button class="uu-seg-btn" data-uu-audio="on" type="button">开启 Mac 声音</button>
+            </div>
+          </div>
+
+          <div class="uu-group">
+            <div class="uu-group-title">多显示器</div>
+            <div id="uu-display-list" class="uu-seg-grid uu-col-2">
+              <button class="uu-seg-btn active" type="button">主显示器</button>
+            </div>
+          </div>
+
+          <div class="uu-group">
+            <div class="uu-group-title">文件与安全</div>
+            <div class="uu-seg-grid uu-col-3">
+              <button id="uu-panel-upload-btn" class="uu-seg-btn uu-key-accent" type="button">📁 传文件</button>
+              <button class="uu-seg-btn" data-uu-action="lock_screen" type="button">🔒 锁屏</button>
+              <button id="uu-panel-disconnect-btn" class="uu-seg-btn uu-danger-btn" type="button">断开连接</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="video-wrap">
+      <video id="remote-video" autoplay playsinline muted tabindex="-1"></video>
+    </div>
+
+    <!-- Left-bottom app switcher + font zoom buttons (separated from keyboard button) -->
+    <div id="fab-left" class="fab-left hidden">
+      <button id="fab-apps-btn" class="fab-mini fab-apps" type="button" title="切换 Mac 应用 / 查找文件">⊞ 应用</button>
+      <button id="fab-font-down" class="fab-mini" type="button" title="缩小字号">A-</button>
+      <button id="fab-font-up" class="fab-mini" type="button" title="放大字号">A+</button>
+    </div>
+
+    <!-- iPhone App Switcher & Mac Quick Navigation Sheet -->
+    <div id="app-sheet-backdrop" class="sheet-backdrop hidden">
+      <div id="app-sheet" class="app-sheet">
+        <div class="sheet-header">
+          <span>Mac 应用与文件导航</span>
+          <button id="app-sheet-close" class="sheet-close" type="button">关闭</button>
+        </div>
+        <div class="quick-nav-grid quick-nav-3col">
+          <button class="quick-nav-btn" data-quick="esc" type="button">✕ 关弹窗</button>
+          <button class="quick-nav-btn" data-quick="close_win" type="button">🗂️ 关当前页</button>
+          <button class="quick-nav-btn" data-quick="fit_window" type="button">📐 窗口满屏</button>
+          <button class="quick-nav-btn" data-quick="desktop" type="button">🖥️ 回到桌面</button>
+          <button class="quick-nav-btn" data-quick="finder" type="button">📂 访达文件</button>
+          <button class="quick-nav-btn" data-quick="spotlight" type="button">🔍 搜索电脑</button>
+        </div>
+        <div class="sheet-tabs">
+          <button id="tab-running" class="sheet-tab active" type="button">运行中</button>
+          <button id="tab-all" class="sheet-tab" type="button">全部应用</button>
+        </div>
+        <div id="app-grid" class="app-grid">
+          <div class="app-loading">正在读取 Mac 应用列表...</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right-bottom dedicated keyboard button -->
+    <div id="fab-stack" class="fab-stack hidden">
+      <button id="kb-fab" class="kb-fab" type="button" title="呼出输入法">⌨️</button>
+    </div>
+
+    <!-- Always-mounted invisible IME proxy (never display:none so iOS WebKit allows instant .focus()!) -->
+    <div id="ime-bar">
+      <input id="ime-proxy" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+    </div>
+
+    <!-- iPhone Portrait Dedicated MacBook-style Trackpad Area -->
+    <div id="trackpad-dock" class="hidden">
+      <div id="trackpad-surface">
+        <span class="trackpad-hint">MacBook 触控板 · 单指移动 · 轻点左键 · 双指右键/滚轮</span>
+      </div>
+      <div class="trackpad-clicks">
+        <button id="pad-left-btn" class="pad-click-btn" type="button">左键</button>
+        <button id="pad-right-btn" class="pad-click-btn" type="button">右键</button>
+      </div>
+    </div>
+
+    <div id="mobile-bar">
+      <button class="key-btn" data-combo="Escape">Esc</button>
+      <button class="key-btn" data-combo="Meta+c">⌘C</button>
+      <button class="key-btn" data-combo="Meta+v">⌘V</button>
+      <button class="key-btn" data-combo="Meta+a">⌘A</button>
+      <button class="key-btn" data-combo="Meta+z">⌘Z</button>
+      <button class="key-btn" data-combo="Meta+Space">聚焦</button>
+      <button class="key-btn" data-combo="Meta+Tab">切换</button>
+      <button class="key-btn" data-combo="Enter">回车</button>
+      <button class="key-btn" data-combo="Backspace">退格</button>
+      <button class="key-btn" id="open-kb-btn">键盘</button>
+    </div>
+  </section>
+
+  <section id="takeover-view" class="view takeover-view hidden">
+    <div class="takeover-card">
+      <div class="takeover-icon" aria-hidden="true">
+        <svg viewBox="0 0 48 48" width="38" height="38" fill="none">
+          <rect x="6" y="10" width="36" height="23" rx="3.5" stroke="currentColor" stroke-width="2.6"/>
+          <path d="M3 36.5h42" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
+          <path d="M18 21.5l4 4 8-8" stroke="#34d399" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <h2 class="takeover-title">已切回电脑端控制</h2>
+      <p class="takeover-sub">远程会话已安全结束，电脑已恢复横屏</p>
+      <div class="takeover-actions">
+        <button id="takeover-reconnect-btn" class="takeover-btn-primary" type="button">重新连接 Mac</button>
+        <button id="takeover-home-btn" class="takeover-btn-secondary" type="button">返回设备列表</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="mac-locked-overlay" class="hidden" style="display:none;position:fixed;inset:0;z-index:900;background:rgba(15,23,42,.68);backdrop-filter:blur(8px);align-items:center;justify-content:center;">
+    <div style="width:min(360px,90vw);background:#fff;border-radius:20px;padding:26px 24px;box-shadow:0 24px 60px rgba(0,0,0,.35);text-align:center;color:#0f172a;">
+      <div style="width:52px;height:52px;margin:0 auto 12px;border-radius:999px;background:rgba(37,99,235,.12);color:#2563eb;display:flex;align-items:center;justify-content:center;font-size:24px;">🔒</div>
+      <h3 style="margin:0 0 6px;font-size:18px;font-weight:700;">Mac 当前处于锁屏状态</h3>
+      <p style="margin:0 0 16px;font-size:13px;color:#64748b;line-height:1.5;">macOS 隐私保护下锁屏画面不输出视频，输入登录密码解锁后立即恢复桌面</p>
+      <form id="mac-locked-form" style="display:flex;gap:8px;">
+        <input id="mac-locked-pwd" type="password" placeholder="输入 Mac 登录密码" autocomplete="off" style="flex:1;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px;outline:none;" />
+        <button type="submit" style="padding:10px 18px;border:none;border-radius:10px;background:#2563eb;color:#fff;font-size:14px;font-weight:600;cursor:pointer;">解锁</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js?v=78"></script>
+</body>
+</html>

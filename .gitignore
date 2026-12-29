@@ -1,0 +1,36 @@
+# Build artifacts & compiled binaries
+bin/
+dist/
+build/
+.build/
+*.ipa
+*.xcarchive
+*.dmg
+*.pkg
+*.dSYM
+*.tar.gz
+*.zip
+mac-agent/capture-helper
+mac-agent/myremote-agent
+mac-agent/myremote-menubar
+mac-client/build/
+mac-client/Frameworks/
+mac-client/MyRemoteDesktop.xcodeproj/
+ios-app/MyRemote.xcodeproj/
+ios-app/Sources/Info.plist
+mac-client/Sources/Info.plist
+
+# Secrets & local environment
+.env
+deploy/.env
+*.p8
+*.p12
+*.mobileprovision
+*.pem
+*.key
+
+# macOS & IDE
+.DS_Store
+*.swp
+xcuserdata/
+.swiftpm/

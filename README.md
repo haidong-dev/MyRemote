@@ -1,0 +1,115 @@
+# MyRemote
+
+**Native, ultra-low-latency open-source remote desktop built specifically for Mac + iPhone.**
+
+[中文文档 (README_CN.md)](./README_CN.md) · [License (MIT)](./LICENSE) · [Security](./SECURITY.md)
+
+---
+
+> Tired of remote desktop apps with bandwidth throttling, pop-up ads, paywalled 60 FPS, and closed-source background daemons?
+> **MyRemote** is a 100% open-source, self-hosted, native Apple remote desktop suite powered by **ScreenCaptureKit + VideoToolbox (H.265/H.264) + WebRTC P2P + Apple Metal**.
+
+## Highlights
+
+- **Pure Native iOS Client (`ios-app/`)** — SwiftUI + `RTCMTLVideoView` zero-copy Metal rendering (zero WebView), 120Hz inertial scrolling, pinch-to-zoom, left-edge swipe back, floating 4-button dock, and native keyboard bar.
+- **Native macOS Client (`mac-client/`)** — Control Mac from Mac with Apple Metal hardware decoding, low-latency trackpad/keyboard passthrough, and instant clipboard sync.
+- **Native Portrait Slice Mode for iPhone** — Automatically crops a crisp portrait strip (`>=1440px` wide) directly from your Mac's main display with zero virtual-display flicker, and restores all windows automatically on disconnect.
+- **Hardware Encoding & Adaptive Bitrate (`mac-agent/`)** — macOS `ScreenCaptureKit` + `VideoToolbox` H.265/H.264 hardware encoder paired with a Go `pion/webrtc/v4` agent (supports up to 60–144 FPS P2P, AIMD congestion control, freeze recovery, and seamless Wi-Fi ⇄ 5G ICE Restart).
+- **Bidirectional Clipboard & File Transfer** — Long-press drag selects text on Mac and auto-syncs to iPhone clipboard in ~0.35s; long-press in place opens Mac right-click menu; SCTP DataChannel file & image transfers with backpressure protection.
+- **Zero-Install Web/PWA Client (`web/`)** — Connect from any browser or iPhone Safari without installing a native app.
+- **Privacy First** — End-to-end encrypted WebRTC DTLS/SRTP, Keychain password storage, privacy curtain mode, and zero third-party telemetry.
+
+## Architecture
+
+```text
+┌───────────────────────────────┐        WebRTC P2P (DTLS/SRTP)         ┌─────────────────────────────────┐
+│        mac-agent (Host)       │ ◄═══════════════════════════════════► │  iOS Native App (Swift + Metal) │
+│  • ScreenCaptureKit + VT H265 │                                       │  macOS Client  (Swift + Metal)  │
+│  • Go pion/webrtc/v4          │          Signaling / TURN             │  Web / PWA     (Zero-Framework) │
+│  • Native MenuBar App         │ ◄───► [ server/ (Go + coturn) ] ◄───► └─────────────────────────────────┘
+└───────────────────────────────┘
+```
+
+## Repository Structure
+
+| Directory | Stack | Description |
+| :--- | :--- | :--- |
+| `mac-agent/` | Swift + Go | macOS host daemon (`ScreenCaptureKit`, `VideoToolbox`, `CGEvent`, `pion/webrtc`, MenuBar app) |
+| `ios-app/` | SwiftUI + Metal | Pure native iPhone / iPad remote desktop client (XcodeGen + SPM `stasel/WebRTC`) |
+| `mac-client/` | SwiftUI + Metal | Pure native macOS-to-macOS desktop viewer (XcodeGen + SPM `stasel/WebRTC`) |
+| `web/` | HTML / JS / CSS | Zero-framework Web & PWA browser client |
+| `server/` | Go | Lightweight signaling server, password auth, dynamic TURN credentials, and static Web hosting |
+| `deploy/` | Docker + Nginx | Self-hosted `coturn` Docker Compose and Nginx HTTPS reverse proxy templates |
+| `scripts/` | Bash | macOS `.app` bundle + `launchd` auto-start installer |
+
+## Quick Start
+
+### 1. Deploy the Signaling & TURN Server (Linux VPS with HTTPS)
+
+WebRTC requires HTTPS. Open `TCP 443`, `TCP/UDP 3478`, and `UDP 49152-49252` on your server firewall.
+
+```bash
+# 1) Configure TURN & server password
+cp deploy/.env.example deploy/.env
+# Edit deploy/.env with your public IP, TURN_SECRET, and REMOTE_PASS
+
+# 2) Start coturn
+cd deploy && docker compose up -d && cd ..
+
+# 3) Build & run the Go signaling server
+cd server && go build -o ../bin/myremote-server . && cd ..
+LISTEN_ADDR=127.0.0.1:9765 \
+REMOTE_PASS="your-strong-password" \
+TURN_HOST="your.public.ip" \
+TURN_SECRET="your-turn-secret" \
+WEB_DIR=./web \
+./bin/myremote-server
+```
+
+Put Nginx + Let's Encrypt HTTPS in front of `127.0.0.1:9765` using [`deploy/nginx-myremote.conf`](./deploy/nginx-myremote.conf).
+
+### 2. Build & Install the Mac Host (`mac-agent`)
+
+Requires macOS 14+ (Apple Silicon or Intel), Go 1.22+, and Xcode Command Line Tools.
+
+```bash
+./build.sh
+./scripts/install-mac-autostart.sh https://remote.example.com "your-strong-password" mac-main "My Mac"
+```
+
+Grant **Screen Recording** and **Accessibility** permissions to `MyRemoteAgent.app` in *System Settings → Privacy & Security*.
+*(Safety hotkey: press `ESC` 3 times within 1.2s on the host Mac to disconnect immediately and restore screen resolution.)*
+
+### 3. Build the Native iOS Client (`ios-app`)
+
+Requires Xcode 15+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+
+```bash
+cd ios-app
+xcodegen generate
+open MyRemote.xcodeproj
+```
+
+Select your own Apple ID team under *Signing & Capabilities*, connect your iPhone, and press **Run**. On first launch, enter your self-hosted server URL (`https://remote.example.com`) and access password.
+
+### 4. Build the Native macOS Viewer (`mac-client`)
+
+```bash
+cd mac-client
+./build-mac-client.sh
+```
+
+Or open `https://remote.example.com` directly in any browser to use the zero-install Web/PWA client!
+
+## Maintenance & Scope
+
+- Licensed under the **MIT License** — feel free to fork, self-host, customize, and open PRs.
+- Built and actively tuned for the **Mac + iPhone** ecosystem. Due to limited solo-maintainer bandwidth, Windows/Android ports and free 1-on-1 deployment support are not guaranteed.
+
+## More by the Author
+
+If you use **Claude Code, Codex, Antigravity, OpenCode, or WorkBuddy** on your Mac and want to orchestrate your local AI agents from iPhone without managing servers, check out my App Store app **[Mailcode (放风)](https://apps.apple.com/app/id6849674967)**.
+
+## License
+
+[MIT License](./LICENSE)

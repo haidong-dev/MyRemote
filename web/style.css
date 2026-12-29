@@ -1,0 +1,1670 @@
+:root {
+  --bg: #0b0e14;
+  --panel: #141923;
+  --panel-border: rgba(255, 255, 255, 0.09);
+  --text: #eef2f7;
+  --muted: #8b95a5;
+  --accent: #3b82f6;
+  --accent-hover: #2563eb;
+  --green: #22c55e;
+  --amber: #f59e0b;
+  --red: #ef4444;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  overflow: hidden;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* Login & Dashboard Views */
+.center-view {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+}
+
+.card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 16px;
+  padding: 28px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+}
+
+.card-wide {
+  max-width: 680px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.brand-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 12px var(--accent);
+}
+
+h1 {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.subtitle {
+  color: var(--muted);
+  font-size: 13px;
+  margin-bottom: 20px;
+}
+
+.input {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--panel-border);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 15px;
+  outline: none;
+  margin-bottom: 14px;
+}
+
+.input:focus {
+  border-color: var(--accent);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: none;
+  border-radius: 10px;
+  padding: 10px 16px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  color: #fff;
+  background: var(--accent);
+  transition: background 0.15s, opacity 0.15s;
+}
+
+.btn:hover {
+  background: var(--accent-hover);
+}
+
+.btn-full {
+  width: 100%;
+  padding: 12px 16px;
+}
+
+.btn-ghost {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+
+.btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.error-msg {
+  color: var(--red);
+  font-size: 13px;
+  margin-top: 8px;
+  min-height: 18px;
+}
+
+/* Dashboard */
+.dash-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.15);
+  color: #86efac;
+}
+
+.status-pill.offline {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fcd34d;
+}
+
+.device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hub-shortcuts {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.hub-shortcuts-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+  letter-spacing: 0.02em;
+  margin-bottom: 10px;
+}
+
+.hub-shortcuts-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.hub-shortcut-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  text-decoration: none;
+  color: #0f172a;
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.hub-shortcut-card:hover {
+  background: #ffffff;
+  border-color: rgba(37, 99, 235, 0.28);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+  transform: translateY(-1px);
+}
+
+.hub-shortcut-card strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.hub-shortcut-card small {
+  display: block;
+  font-size: 11px;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.hub-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+@media (max-width: 560px) {
+  .hub-shortcuts-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.device-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--panel-border);
+}
+
+.device-meta h3 {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.device-meta p {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.empty-state {
+  text-align: center;
+  color: var(--muted);
+  padding: 36px 16px;
+  font-size: 14px;
+  border: 1px dashed var(--panel-border);
+  border-radius: 12px;
+}
+
+/* Remote Viewport — iPhone 15 Pro Max Dynamic Island & Safe Area aware */
+#remote-view {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  background: #000;
+  display: flex;
+  flex-direction: column;
+  padding-top: env(safe-area-inset-top);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+#video-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: #000;
+}
+
+/* When portrait trackpad dock is active, video takes top ~48% cleanly */
+#remote-view.portrait-pad #video-wrap {
+  flex: 0 0 46%;
+}
+
+#remote-video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+  outline: none;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+#remote-view.desktop-fill #remote-video {
+  object-fit: fill;
+}
+
+/* Collapsed mini pill (never blocks Mac menu bar in landscape) */
+.hud-pill {
+  position: fixed;
+  top: calc(8px + env(safe-area-inset-top));
+  right: calc(10px + env(safe-area-inset-right));
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(15, 20, 30, 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+/* Floating HUD */
+#hud {
+  position: fixed;
+  top: calc(8px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(15, 20, 30, 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 12px;
+  max-width: calc(100vw - 16px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+#hud::-webkit-scrollbar {
+  display: none;
+}
+
+#hud .stat {
+  color: #cbd5e1;
+  white-space: nowrap;
+  padding: 0 3px;
+}
+
+#hud .badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge-p2p {
+  background: rgba(34, 197, 94, 0.22);
+  color: #4ade80;
+}
+
+.badge-relay {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fbbf24;
+}
+
+.badge-connecting {
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
+}
+
+.hud-btn {
+  background: rgba(255, 255, 255, 0.11);
+  color: #fff;
+  border: none;
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.hud-btn:hover, .hud-btn.active {
+  background: rgba(59, 130, 246, 0.55);
+}
+
+.hud-btn.danger {
+  background: rgba(239, 68, 68, 0.3);
+  color: #fecaca;
+}
+
+.hud-select {
+  background: rgba(255, 255, 255, 0.11);
+  color: #fff;
+  border: none;
+  border-radius: 999px;
+  padding: 4px 8px;
+  font-size: 12px;
+  outline: none;
+}
+
+/* iPhone Portrait MacBook-style Trackpad Dock */
+#trackpad-dock {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 6px;
+  background: #0d1118;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+#trackpad-surface {
+  flex: 1 1 auto;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  touch-action: none;
+}
+
+.trackpad-hint {
+  color: rgba(255, 255, 255, 0.28);
+  font-size: 12px;
+  pointer-events: none;
+  text-align: center;
+  padding: 0 16px;
+}
+
+.trackpad-clicks {
+  display: flex;
+  gap: 10px;
+}
+
+.pad-click-btn {
+  flex: 1;
+  height: 40px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.07);
+  color: #e2e8f0;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.pad-click-btn:active {
+  background: var(--accent);
+}
+
+/* Mobile Quick Key Bar */
+#mobile-bar {
+  display: none;
+  background: rgba(13, 17, 24, 0.96);
+  border-top: 1px solid var(--panel-border);
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  gap: 8px;
+  overflow-x: auto;
+  align-items: center;
+  scrollbar-width: none;
+}
+
+#mobile-bar::-webkit-scrollbar {
+  display: none;
+}
+
+#mobile-bar.active {
+  display: flex;
+}
+
+.key-btn {
+  flex: 0 0 auto;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 9px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.key-btn:active {
+  background: var(--accent);
+}
+
+/* When iOS keyboard (IME) is open: pin the bottom of the full-width remote screen directly to the top of #ime-bar (0px gap!) */
+#remote-view.ime-open {
+  padding-top: 0;
+}
+
+#remote-view.ime-open #video-wrap {
+  flex: 1 1 auto;
+  position: relative;
+  overflow: hidden;
+  display: block;
+  background: #000;
+}
+
+#remote-view.ime-open #remote-video {
+  position: absolute;
+  left: 0;
+  bottom: 0; /* Dock is already cropped at source, so remote app sits flush above keyboard! */
+  width: 100%;
+  height: auto;
+  object-fit: fill;
+}
+
+/* Bottom-left font zoom buttons (separated cleanly from right-hand keyboard button) */
+.fab-left {
+  position: fixed;
+  left: calc(14px + env(safe-area-inset-left));
+  bottom: calc(22px + env(safe-area-inset-bottom));
+  z-index: 38;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Bottom-right dedicated keyboard button */
+.fab-stack {
+  position: fixed;
+  right: calc(14px + env(safe-area-inset-right));
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  z-index: 38;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.fab-mini {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(15, 20, 30, 0.82);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
+.fab-mini:active {
+  background: var(--accent);
+}
+
+.kb-fab {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 20, 30, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #fff;
+  font-size: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+.kb-fab:active {
+  background: var(--accent);
+}
+
+.fab-apps {
+  background: rgba(59, 130, 246, 0.85);
+  border-color: rgba(147, 197, 253, 0.45);
+}
+
+/* Mac App Switcher & Quick Navigation Bottom Sheet */
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.58);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.app-sheet {
+  width: 100%;
+  max-width: 540px;
+  max-height: 76dvh;
+  background: rgba(20, 25, 35, 0.96);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-top-left-radius: 22px;
+  border-top-right-radius: 22px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 16px 16px calc(18px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+}
+
+.sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.sheet-close {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  border: none;
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+.quick-nav-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.quick-nav-btn {
+  background: rgba(59, 130, 246, 0.16);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  color: #e2e8f0;
+  border-radius: 13px;
+  padding: 13px 10px;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: center;
+}
+
+.quick-nav-btn:active {
+  background: var(--accent);
+}
+
+.sheet-tabs {
+  display: flex;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  padding: 4px;
+  border-radius: 12px;
+}
+
+.sheet-tab {
+  flex: 1;
+  border: none;
+  border-radius: 9px;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+}
+
+.sheet-tab.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.sheet-section-title {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.app-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.app-card {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: #f8fafc;
+  border-radius: 13px;
+  padding: 14px 12px;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-card.active {
+  background: rgba(34, 197, 94, 0.2);
+  border-color: rgba(74, 222, 128, 0.55);
+  color: #bbf7d0;
+}
+
+.app-card:active {
+  background: var(--accent);
+}
+
+.app-loading {
+  grid-column: 1 / -1;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 20px 0;
+}
+
+/* Always-mounted zero-footprint IME proxy — never display:none so iOS WebKit allows synchronous .focus() */
+#ime-bar {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 2px;
+  height: 2px;
+  opacity: 0.01;
+  overflow: hidden;
+  z-index: 1;
+}
+
+#ime-proxy {
+  width: 2px;
+  height: 2px;
+  font-size: 16px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: transparent;
+}
+
+.ime-hint {
+  flex: 1 1 auto;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ime-btn {
+  flex: 0 0 auto;
+  background: rgba(255, 255, 255, 0.11);
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 6px 11px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.ime-btn.primary {
+  background: var(--accent);
+}
+
+.toast {
+  position: fixed;
+  top: calc(56px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 80;
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  pointer-events: none;
+}
+
+/* Landscape immersion on iPhone: hide portrait dock automatically */
+@media (orientation: landscape) and (max-height: 520px) {
+  #trackpad-dock {
+    display: none !important;
+  }
+  #remote-view.portrait-pad #video-wrap {
+    flex: 1 1 auto;
+  }
+  #mobile-bar {
+    padding: 5px 10px calc(5px + env(safe-area-inset-bottom));
+  }
+}
+
+/* Local Takeover ("Switched back to Mac") frosted-glass status card */
+.takeover-view {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(circle at 50% 25%, rgba(56, 189, 248, 0.14), transparent 55%),
+              linear-gradient(180deg, #0b1120 0%, #050810 100%);
+  z-index: 60;
+}
+
+.takeover-card {
+  width: 100%;
+  max-width: 340px;
+  padding: 32px 24px 26px;
+  border-radius: 26px;
+  background: rgba(24, 32, 48, 0.72);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  text-align: center;
+  animation: takeoverFadeIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes takeoverFadeIn {
+  from { opacity: 0; transform: translateY(12px) scale(0.96); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.takeover-icon {
+  width: 72px;
+  height: 72px;
+  margin: 0 auto 18px;
+  border-radius: 22px;
+  background: linear-gradient(145deg, rgba(56, 189, 248, 0.2), rgba(52, 211, 153, 0.14));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.takeover-title {
+  margin: 0 0 8px;
+  font-size: 20px;
+  font-weight: 700;
+  color: #f8fafc;
+  letter-spacing: -0.01em;
+}
+
+.takeover-sub {
+  margin: 0 0 26px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: rgba(226, 232, 240, 0.72);
+}
+
+.takeover-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.takeover-btn-primary {
+  width: 100%;
+  height: 48px;
+  border: none;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #38bdf8 0%, #2563eb 100%);
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.35);
+}
+
+.takeover-btn-primary:active {
+  transform: scale(0.98);
+  opacity: 0.92;
+}
+
+.takeover-btn-secondary {
+  width: 100%;
+  height: 44px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(241, 245, 249, 0.85);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.takeover-btn-secondary:active {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* ============================================================================
+   Pearl-White Light Theme for Pre-Connect Dashboard & Takeover Card
+   ============================================================================ */
+#login-view,
+#dash-view,
+.takeover-view {
+  background: linear-gradient(180deg, #f7f9fd 0%, #eef2f9 100%) !important;
+  color: #0f172a !important;
+}
+
+#login-view .card,
+#dash-view .device-card,
+.takeover-card {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(15, 23, 42, 0.07) !important;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.07) !important;
+}
+
+#dash-view .topbar {
+  background: rgba(247, 249, 253, 0.88) !important;
+  backdrop-filter: blur(20px) !important;
+  -webkit-backdrop-filter: blur(20px) !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06) !important;
+  color: #0f172a !important;
+}
+
+#dash-view h1,
+#dash-view h2,
+#dash-view .device-name,
+.takeover-title,
+#login-view h1 {
+  color: #0f172a !important;
+}
+
+#dash-view .device-meta,
+.takeover-sub,
+#login-view p {
+  color: #64748b !important;
+}
+
+.takeover-icon {
+  background: linear-gradient(145deg, rgba(14, 165, 233, 0.14), rgba(16, 185, 129, 0.12)) !important;
+  border: 1px solid rgba(14, 165, 233, 0.2) !important;
+  color: #0284c7 !important;
+}
+
+.takeover-btn-secondary {
+  background: #f1f5f9 !important;
+  color: #1e293b !important;
+  border: 1px solid rgba(15, 23, 42, 0.08) !important;
+}
+
+#login-view input {
+  background: #f8fafc !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+}
+
+/* Desktop uses home Mac's 0ms hardware cursor while remote Mac hides its cursor (zero lag + zero double cursor) */
+#remote-video {
+  cursor: default;
+}
+
+/* Make "设为本机" and ghost buttons clearly visible on Pearl-White Dashboard */
+#dash-view .device-item {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(15, 23, 42, 0.08) !important;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06) !important;
+}
+
+#dash-view .device-item h3 {
+  color: #0f172a !important;
+}
+
+#dash-view .device-item p {
+  color: #64748b !important;
+}
+
+#dash-view .btn-ghost,
+#dash-view .self-hide-btn {
+  background: #f1f5f9 !important;
+  color: #334155 !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  opacity: 1 !important;
+}
+
+#dash-view .btn-ghost:hover,
+#dash-view .self-hide-btn:hover {
+  background: #e2e8f0 !important;
+}
+
+/* Desktop Vertical Right-Edge Dock (exposes 100% of remote Mac top menu bar & tabs) */
+#hud.desktop-autohide {
+  top: 50%;
+  right: 10px;
+  left: auto;
+  transform: translateY(-50%);
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 10px 8px;
+  border-radius: 18px;
+  width: 96px;
+  max-width: 96px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: #0f172a;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid #334155;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+}
+
+#hud.desktop-autohide .badge,
+#hud.desktop-autohide .stat {
+  text-align: center;
+  font-size: 11px;
+  padding: 3px 4px;
+}
+
+#hud.desktop-autohide .hud-btn,
+#hud.desktop-autohide .hud-select {
+  width: 100%;
+  text-align: center;
+  border-radius: 10px;
+  padding: 6px 6px;
+  font-size: 12px;
+  background: #1e293b;
+}
+
+#hud.desktop-autohide .hud-btn:hover,
+#hud.desktop-autohide .hud-btn.active {
+  background: #2563eb;
+}
+
+#hud.desktop-autohide .hud-btn.danger {
+  background: #991b1b;
+  color: #fff;
+}
+
+#hud.desktop-autohide.hud-collapsed {
+  transform: translate(130%, -50%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hud-top-notch {
+  position: fixed;
+  top: 50%;
+  right: 4px;
+  left: auto;
+  transform: translateY(-50%);
+  width: 5px;
+  height: 68px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.72);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  z-index: 45;
+  cursor: pointer;
+  transition: height 0.18s ease, width 0.18s ease, background 0.18s ease;
+}
+
+.hud-top-notch:hover {
+  width: 7px;
+  height: 96px;
+  background: #38bdf8;
+}
+
+/* Drag & Drop File Transfer Overlay */
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.drop-card {
+  padding: 26px 40px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.94);
+  color: #0f172a;
+  font-size: 18px;
+  font-weight: 700;
+  border: 2px dashed #2563eb;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+}
+
+/* ============================================================================
+   Unified Remote Mac Pre-Connect Home
+   ============================================================================ */
+.dash-hub-view {
+  position: relative;
+  min-height: 100dvh;
+  width: 100%;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  background: linear-gradient(180deg, #fbfaf8 0%, #f2f5fb 100%) !important;
+  padding: calc(env(safe-area-inset-top, 0px) + 14px) 18px calc(env(safe-area-inset-bottom, 0px) + 104px);
+}
+
+.dash-hub-ambient {
+  position: fixed;
+  top: -90px;
+  right: -70px;
+  width: 280px;
+  height: 280px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.14) 0%, rgba(14, 165, 233, 0.05) 55%, transparent 72%);
+  filter: blur(28px);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.dash-hub-container {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.remote-masthead {
+  padding: 20px;
+  border-radius: 28px;
+  background: linear-gradient(135deg, #eff6ff 0%, rgba(255, 255, 255, 0.97) 100%);
+  border: 1.2px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.masthead-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.remote-masthead .status-pill {
+  background: rgba(255, 255, 255, 0.88);
+  color: #1e293b;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  padding: 6px 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.remote-masthead .status-pill::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #16a34a;
+  display: inline-block;
+}
+
+.remote-masthead .status-pill.offline::before {
+  background: #f59e0b;
+}
+
+.masthead-icon-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  background: rgba(255, 255, 255, 0.88);
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.masthead-icon-btn:active {
+  background: #f1f5f9;
+}
+
+.masthead-brand {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+
+.masthead-emblem {
+  width: 48px;
+  height: 48px;
+  border-radius: 15px;
+  background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.28);
+  flex-shrink: 0;
+}
+
+.masthead-titles h1 {
+  margin: 0;
+  font-size: 25px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #0f172a;
+  line-height: 1.15;
+}
+
+.masthead-eyebrow {
+  margin: 3px 0 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: rgba(37, 99, 235, 0.88) !important;
+}
+
+.masthead-slogan {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: #334155 !important;
+}
+
+.masthead-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.masthead-tags span {
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.devices-panel {
+  padding: 18px;
+  border-radius: 24px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05);
+}
+
+.devices-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.devices-panel-header h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.devices-count-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #2563eb;
+  background: rgba(37, 99, 235, 0.1);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.devices-panel .device-item {
+  background: #f8fafc !important;
+  border: 1px solid rgba(15, 23, 42, 0.06) !important;
+  border-radius: 16px !important;
+  padding: 14px 15px !important;
+  box-shadow: none !important;
+}
+
+.devices-panel .connect-btn {
+  border-radius: 12px;
+  padding: 9px 18px;
+  font-size: 13.5px;
+  font-weight: 600;
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+}
+
+.devices-panel .empty-state {
+  color: #64748b;
+  background: #f8fafc;
+  border-radius: 14px;
+  padding: 24px 16px;
+  font-size: 13px;
+}
+
+.quick-nav-grid.quick-nav-3col {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* ============================================================================
+   UU Remote Style Professional Control Center Modal (Desktop + Mobile)
+   ============================================================================ */
+.uu-panel-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(15, 23, 42, 0.34);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.uu-panel {
+  width: min(460px, 100%);
+  max-height: min(82dvh, 640px);
+  overflow-y: auto;
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.96);
+  color: #0f172a;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.24);
+  padding: 16px 18px 20px;
+}
+
+.uu-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.07);
+}
+
+.uu-panel-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.uu-ptab {
+  border: none;
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  background: #f1f5f9;
+  color: #475569;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s;
+}
+
+.uu-ptab.active {
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.28);
+}
+
+.uu-close-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: none;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.uu-group {
+  margin-bottom: 15px;
+}
+
+.uu-group:last-child {
+  margin-bottom: 0;
+}
+
+.uu-group-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+  margin-bottom: 8px;
+}
+
+.uu-seg-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.uu-col-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.uu-col-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.uu-col-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+.uu-seg-btn {
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #1e293b;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 10px 8px;
+  cursor: pointer;
+  text-align: center;
+  transition: background 0.14s, border-color 0.14s, color 0.14s, transform 0.1s;
+}
+
+.uu-seg-btn:hover {
+  background: #ffffff;
+  border-color: rgba(37, 99, 235, 0.3);
+}
+
+.uu-seg-btn:active {
+  transform: scale(0.97);
+}
+
+.uu-seg-btn.active {
+  background: rgba(37, 99, 235, 0.11);
+  border-color: #2563eb;
+  color: #1d4ed8;
+}
+
+.uu-key-accent {
+  background: rgba(37, 99, 235, 0.09);
+  border-color: rgba(37, 99, 235, 0.22);
+  color: #1d4ed8;
+}
+
+.uu-danger-btn {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.25);
+  color: #dc2626;
+}
+
+@media (max-width: 440px) {
+  .uu-col-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .uu-panel { padding: 14px 14px 18px; }
+}
+
+/* ============================================================================
+   Desktop Home (Minimal, Spacious) — only on real desktops with a mouse
+   ============================================================================ */
+.desk-only { display: none; }
+
+@media (min-width: 980px) and (hover: hover) and (pointer: fine) {
+  #dash-view.dash-hub-view {
+    padding: 0 !important;
+    background:
+      radial-gradient(1200px 600px at 85% -10%, rgba(37, 99, 235, 0.08), transparent 60%),
+      radial-gradient(900px 500px at -10% 110%, rgba(234, 88, 12, 0.06), transparent 60%),
+      #fbfbfd !important;
+  }
+  .dash-hub-ambient { display: none; }
+
+  .dash-hub-container {
+    max-width: 1240px;
+    min-height: 100vh;
+    padding: 0 64px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(480px, 520px);
+    grid-template-rows: 88px 1fr auto auto 1fr auto;
+    grid-template-areas:
+      "nav nav"
+      ". ."
+      "hero devices"
+      "hero shortcuts"
+      ". ."
+      "foot foot";
+    column-gap: 80px;
+    row-gap: 0;
+    align-items: center;
+  }
+
+  .desk-only { display: flex; }
+
+  /* Top nav: brand left, status + logout right (re-uses the mobile masthead's top row) */
+  .desk-brand {
+    grid-area: nav;
+    justify-self: start;
+    align-items: center;
+    gap: 10px;
+  }
+  .desk-logo {
+    width: 32px; height: 32px; border-radius: 9px;
+    background: #0f172a; color: #fff;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .desk-brand-name {
+    font-size: 17px; font-weight: 700; letter-spacing: -0.01em; color: #0f172a;
+  }
+
+  .remote-masthead {
+    grid-area: nav;
+    justify-self: end;
+    padding: 0 !important;
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+  .remote-masthead .masthead-brand,
+  .remote-masthead .masthead-slogan,
+  .remote-masthead .masthead-tags { display: none !important; }
+  .remote-masthead .masthead-top { gap: 12px; }
+  .masthead-icon-btn { height: 34px; padding: 0 16px; font-size: 13px; }
+  .masthead-icon-btn:hover { background: #f1f5f9; color: #0f172a; }
+
+  /* Hero */
+  .desk-hero {
+    grid-area: hero;
+    flex-direction: column;
+    align-self: center;
+    padding-bottom: 24px;
+  }
+  .desk-eyebrow {
+    margin: 0 0 22px;
+    font-size: 12px; font-weight: 600; letter-spacing: 0.14em;
+    color: #2563eb !important;
+  }
+  .desk-headline {
+    margin: 0;
+    font-size: clamp(52px, 5.6vw, 76px);
+    line-height: 1.08;
+    font-weight: 800;
+    letter-spacing: -0.035em;
+    color: #0f172a !important;
+  }
+  .desk-headline span {
+    background: linear-gradient(90deg, #2563eb 0%, #7c3aed 55%, #ea580c 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .desk-lead {
+    margin: 28px 0 0;
+    max-width: 520px;
+    font-size: 18px; line-height: 1.7; font-weight: 400;
+    color: #475569 !important;
+  }
+  .desk-stats {
+    display: flex; gap: 44px; margin-top: 44px;
+  }
+  .desk-stats div { display: flex; flex-direction: column; gap: 4px; }
+  .desk-stats strong {
+    font-size: 30px; font-weight: 700; letter-spacing: -0.02em; color: #0f172a;
+  }
+  .desk-stats strong small { font-size: 15px; font-weight: 600; margin-left: 2px; color: #64748b; }
+  .desk-stats span { font-size: 13px; color: #64748b; }
+
+  /* Devices card */
+  #dash-view .devices-panel {
+    grid-area: devices;
+    align-self: center;
+    padding: 28px !important;
+    border-radius: 28px !important;
+    background: rgba(255, 255, 255, 0.92) !important;
+    border: 1px solid rgba(15, 23, 42, 0.06) !important;
+    box-shadow: 0 30px 80px rgba(15, 23, 42, 0.10), 0 2px 6px rgba(15, 23, 42, 0.04) !important;
+  }
+  .devices-panel-header { margin-bottom: 18px; }
+  .devices-panel-header h2 { font-size: 18px; letter-spacing: -0.01em; }
+  .devices-panel .device-list { display: flex; flex-direction: column; gap: 12px; }
+  #dash-view .devices-panel .device-item {
+    padding: 18px 18px !important;
+    border-radius: 18px !important;
+    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+  }
+  #dash-view .devices-panel .device-item:hover {
+    transform: translateY(-1px);
+    border-color: rgba(37, 99, 235, 0.25) !important;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08) !important;
+  }
+  #dash-view .devices-panel .device-item h3 { font-size: 16px; }
+  #dash-view .devices-panel .device-item h3,
+  #dash-view .devices-panel .device-item span,
+  #dash-view .devices-panel .device-item button { white-space: nowrap; }
+  .devices-panel .connect-btn {
+    padding: 10px 22px; font-size: 14px; border-radius: 12px; cursor: pointer;
+  }
+  .devices-panel .connect-btn:hover { filter: brightness(1.08); }
+
+  /* Workbench shortcuts under the device card */
+  .hub-shortcuts {
+    grid-area: shortcuts;
+    align-self: start;
+    margin-top: 18px;
+  }
+
+  /* Footer */
+  .desk-footer {
+    grid-area: foot;
+    justify-content: space-between;
+    align-items: center;
+    padding: 28px 0 36px;
+    border-top: 1px solid rgba(15, 23, 42, 0.06);
+    margin-top: 0;
+  }
+  .desk-tips { display: flex; gap: 28px; flex-wrap: wrap; }
+  .desk-tips span { font-size: 13px; color: #64748b; display: inline-flex; align-items: center; gap: 8px; }
+  .desk-tips kbd {
+    font-family: inherit; font-size: 12px; font-weight: 600; color: #0f172a;
+    background: #fff; border: 1px solid rgba(15, 23, 42, 0.12);
+    border-bottom-width: 2px; border-radius: 6px; padding: 2px 7px;
+  }
+  .desk-copy { margin: 0; font-size: 12.5px; color: #94a3b8 !important; }
+
+  /* Login card on desktop */
+  #login-view .card {
+    padding: 44px 40px !important;
+    border-radius: 28px !important;
+    max-width: 420px;
+  }
+}
+
+/* Mobile web home: same hero slogan as desktop, compact */
+@media not all and (min-width: 980px) and (hover: hover) and (pointer: fine) {
+  .remote-masthead {
+    padding: 0 !important;
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+  .remote-masthead .masthead-brand,
+  .remote-masthead .masthead-slogan,
+  .remote-masthead .masthead-tags { display: none !important; }
+  .desk-hero { display: flex; flex-direction: column; padding: 10px 2px 6px; }
+  .desk-eyebrow { margin: 0 0 14px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.12em; color: #2563eb !important; }
+  .desk-headline { margin: 0; font-size: 42px; line-height: 1.12; font-weight: 800; letter-spacing: -0.03em; color: #0f172a !important; }
+  .desk-headline span {
+    background: linear-gradient(90deg, #2563eb 0%, #7c3aed 55%, #ea580c 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .desk-lead { margin: 16px 0 0; font-size: 14.5px; line-height: 1.7; color: #475569 !important; }
+  .desk-stats { display: flex; gap: 30px; margin-top: 22px; }
+  .desk-stats div { display: flex; flex-direction: column; gap: 3px; }
+  .desk-stats strong { font-size: 22px; font-weight: 700; color: #0f172a; }
+  .desk-stats strong small { font-size: 12px; font-weight: 600; margin-left: 2px; color: #64748b; }
+  .desk-stats span { font-size: 11.5px; color: #64748b; }
+}
