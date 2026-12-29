@@ -1,11 +1,17 @@
 # MyRemote — 专为 Mac + iPhone 打造的极简原生开源远程桌面
 
-[English Documentation (README.md)](./README.md) · [GitHub 主仓库](https://github.com/haidong-dev/MyRemote) · [Gitee 国内镜像](https://gitee.com/xu-haidong2026/MyRemote) · [MIT 开源协议](./LICENSE) · [安全说明](./SECURITY.md)
+[English Documentation (README.md)](./README.md) · [GitHub 主仓库](https://github.com/haidong-dev/MyRemote) · [Gitee 国内镜像](https://gitee.com/xu-haidong2026/MyRemote) · [独立安装包下载](https://github.com/haidong-dev/MyRemote/releases) · [隐私政策](./PRIVACY.md) · [MIT 开源协议](./LICENSE) · [安全说明](./SECURITY.md)
 
 ---
 
 > 受够了商业远程软件的限速、弹窗广告、开 VIP 才给高帧率，以及闭源后台驻留的隐私焦虑？
 > **MyRemote** 是一套 100% 开源、可完全私有化部署的原生远程桌面套件，基于 **macOS ScreenCaptureKit + VideoToolbox（H.265/H.264 硬件编码）+ WebRTC P2P 直连 + Apple Metal 零拷贝渲染**，覆盖 **iOS 原生端、macOS 原生端、Mac 被控端、Web 浏览器端与 Go 自建信令服务**。
+
+## 独立客户端下载
+
+- **macOS 桌面主控端（`MyRemote.app`）**：前往 [GitHub Releases](https://github.com/haidong-dev/MyRemote/releases) 下载苹果公证双架构安装包（`MyRemote-Desktop-Universal.dmg`，支持 Apple Silicon 与 Intel；Mac App Store 上架准备中）。
+- **macOS 被控端（`MyRemoteAgent.app`）**：前往 [GitHub Releases](https://github.com/haidong-dev/MyRemote/releases) 下载苹果公证双架构安装包（`MyRemote-Host-Universal.dmg`）。
+- **iPhone / iPad 客户端（`MyRemote`）**：App Store 通用版上架准备中，也可在 `ios-app/` 目录用 Xcode 一键编译安装。
 
 ---
 

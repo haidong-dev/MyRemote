@@ -2,12 +2,18 @@
 
 **Native, ultra-low-latency open-source remote desktop built specifically for Mac + iPhone.**
 
-[中文文档 (README_CN.md)](./README_CN.md) · [Gitee Mirror (国内镜像)](https://gitee.com/xu-haidong2026/MyRemote) · [License (MIT)](./LICENSE) · [Security](./SECURITY.md)
+[中文文档 (README_CN.md)](./README_CN.md) · [Gitee Mirror (国内镜像)](https://gitee.com/xu-haidong2026/MyRemote) · [Releases / Downloads](https://github.com/haidong-dev/MyRemote/releases) · [Privacy](./PRIVACY.md) · [License (MIT)](./LICENSE) · [Security](./SECURITY.md)
 
 ---
 
 > Tired of remote desktop apps with bandwidth throttling, pop-up ads, paywalled 60 FPS, and closed-source background daemons?
 > **MyRemote** is a 100% open-source, self-hosted, native Apple remote desktop suite powered by **ScreenCaptureKit + VideoToolbox (H.265/H.264) + WebRTC P2P + Apple Metal**.
+
+## Prebuilt Standalone Apps
+
+- **macOS Desktop Client (`MyRemote.app`)**: Download the Apple-Notarized Universal DMG (`arm64 + x86_64`) from [GitHub Releases](https://github.com/haidong-dev/MyRemote/releases) (Mac App Store submission in progress).
+- **macOS Host (`MyRemoteAgent.app`)**: Download the Apple-Notarized Universal DMG (`arm64 + x86_64`) from [GitHub Releases](https://github.com/haidong-dev/MyRemote/releases).
+- **iOS / iPadOS App (`MyRemote`)**: App Store & TestFlight release in progress (or build directly from `ios-app/` with Xcode).
 
 ## Highlights
 

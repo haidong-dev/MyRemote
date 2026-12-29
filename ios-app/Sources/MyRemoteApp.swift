@@ -247,6 +247,7 @@ struct MyRemoteApp: App {
 
     @AppStorage("myremote_server_url_v1") private var savedServerURL: String = ""
     @State private var showServerSettings: Bool = false
+    @State private var isDemoMode: Bool = false
 
     private var parsedServerURL: URL? {
         let trimmed = savedServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -258,7 +259,11 @@ struct MyRemoteApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if let url = parsedServerURL {
+                if isDemoMode {
+                    MyRemoteInteractiveDemoView {
+                        isDemoMode = false
+                    }
+                } else if let url = parsedServerURL {
                     NativeRemoteWorkspace(
                         baseURL: url,
                         client: remoteClient,
@@ -269,10 +274,15 @@ struct MyRemoteApp: App {
                 } else {
                     MyRemoteOnboardingView(
                         initialServerURL: savedServerURL,
-                        client: remoteClient
-                    ) { newURL in
-                        savedServerURL = newURL
-                    }
+                        client: remoteClient,
+                        onConfigured: { newURL in
+                            savedServerURL = newURL
+                        },
+                        onEnterDemo: {
+                            HapticManager.trigger("light")
+                            isDemoMode = true
+                        }
+                    )
                 }
             }
             .preferredColorScheme(.light)
@@ -299,6 +309,7 @@ private struct MyRemoteOnboardingView: View {
     let initialServerURL: String
     @ObservedObject var client: NativeRemoteClient
     let onConfigured: (String) -> Void
+    let onEnterDemo: () -> Void
 
     @State private var urlDraft: String = ""
     @State private var passDraft: String = ""
@@ -407,7 +418,23 @@ private struct MyRemoteOnboardingView: View {
                             .foregroundColor(.red)
                     }
 
-                    Spacer(minLength: 24)
+                    Button {
+                        onEnterDemo()
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "play.rectangle.fill")
+                                .font(.system(size: 13.5))
+                            Text("体验交互演示 (无需服务器)")
+                                .font(.system(size: 14.5, weight: .semibold))
+                        }
+                        .foregroundColor(HubTheme.inkPrimary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.black.opacity(0.09), lineWidth: 1))
+                    }
+
+                    Spacer(minLength: 18)
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("还没有部署服务端？")
@@ -416,10 +443,17 @@ private struct MyRemoteOnboardingView: View {
                         Text("在 GitHub 仓库查看 3 分钟 Docker + Go 自建部署教程（完全开源 · 无广告 · 不限速）。")
                             .font(.system(size: 12))
                             .foregroundColor(HubTheme.inkSecondary)
-                        if let gh = URL(string: "https://github.com/haidong-dev/MyRemote") {
-                            Link("github.com/haidong-dev/MyRemote →", destination: gh)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundColor(accent)
+                        HStack(spacing: 16) {
+                            if let gh = URL(string: "https://github.com/haidong-dev/MyRemote") {
+                                Link("GitHub 开源仓库 →", destination: gh)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(accent)
+                            }
+                            if let privacy = URL(string: "https://github.com/haidong-dev/MyRemote/blob/main/PRIVACY.md") {
+                                Link("隐私政策", destination: privacy)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundColor(HubTheme.inkSecondary)
+                            }
                         }
                     }
                     .padding(14)
@@ -480,6 +514,9 @@ private struct MyRemoteServerSettingsSheet: View {
                     if let repo = URL(string: "https://github.com/haidong-dev/MyRemote") {
                         Link("GitHub 仓库 (MIT 开源)", destination: repo)
                     }
+                    if let privacy = URL(string: "https://github.com/haidong-dev/MyRemote/blob/main/PRIVACY.md") {
+                        Link("隐私政策 (Privacy Policy)", destination: privacy)
+                    }
                     HStack {
                         Text("渲染与传输")
                         Spacer()
@@ -512,6 +549,307 @@ private struct MyRemoteServerSettingsSheet: View {
             }
             .onAppear {
                 draftURL = serverURL
+            }
+        }
+    }
+}
+
+// MARK: - Interactive Demo Workspace (Offline Preview & App Review Sandbox)
+
+private struct MyRemoteInteractiveDemoView: View {
+    let onExit: () -> Void
+
+    @State private var demoScale: CGFloat = 1.0
+    @State private var lastScale: CGFloat = 1.0
+    @State private var demoOffset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+    @State private var cursorPos: CGPoint = CGPoint(x: 180, y: 240)
+    @State private var activeWindow: String = "Terminal"
+    @State private var showKeyboardBar: Bool = false
+    @State private var draftInput: String = ""
+    @State private var terminalLines: [String] = [
+        "$ uname -a",
+        "Darwin MacBook-Pro.local arm64 · ScreenCaptureKit + H.265",
+        "$ myremote status",
+        "● P2P Direct (DTLS/SRTP) · 60 FPS · 11ms RTT · Metal Zero-Copy"
+    ]
+    @State private var toast: String = "演示模式：单指轻点移动光标，双指缩放画面"
+
+    var body: some View {
+        ZStack {
+            Color(red: 13/255, green: 17/255, blue: 26/255).ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                // Top Telemetry Bar
+                HStack(spacing: 10) {
+                    Button(action: onExit) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 12, weight: .bold))
+                            Text("退出演示")
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.14), in: Capsule())
+                    }
+
+                    Spacer()
+
+                    HStack(spacing: 6) {
+                        Circle().fill(HubTheme.statusOnline).frame(width: 7, height: 7)
+                        Text("Demo Mac · H.265 60fps · 11ms")
+                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                            .foregroundColor(.white.opacity(0.9))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.white.opacity(0.10), in: Capsule())
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Color.black.opacity(0.55))
+
+                // Interactive Simulated macOS Desktop Canvas
+                GeometryReader { geo in
+                    ZStack(alignment: .topLeading) {
+                        LinearGradient(
+                            colors: [
+                                Color(red: 28/255, green: 42/255, blue: 74/255),
+                                Color(red: 49/255, green: 36/255, blue: 86/255),
+                                Color(red: 20/255, green: 29/255, blue: 52/255)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+
+                        // Simulated macOS Menu Bar
+                        HStack(spacing: 12) {
+                            Image(systemName: "apple.logo").font(.system(size: 11))
+                            Text(activeWindow).font(.system(size: 11, weight: .bold))
+                            Text("File  Edit  View  Window").font(.system(size: 10.5)).opacity(0.75)
+                            Spacer()
+                            Text("100%  Wi-Fi  Demo").font(.system(size: 10.5, design: .monospaced)).opacity(0.85)
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12)
+                        .frame(height: 24)
+                        .background(Color.black.opacity(0.35))
+
+                        // Simulated macOS Windows
+                        VStack(spacing: 14) {
+                            // Window 1: Terminal
+                            VStack(alignment: .leading, spacing: 0) {
+                                HStack(spacing: 6) {
+                                    Circle().fill(Color.red.opacity(0.9)).frame(width: 9, height: 9)
+                                    Circle().fill(Color.yellow.opacity(0.9)).frame(width: 9, height: 9)
+                                    Circle().fill(Color.green.opacity(0.9)).frame(width: 9, height: 9)
+                                    Spacer()
+                                    Text("Terminal — zsh (Demo)")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundColor(.white.opacity(0.75))
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(Color.white.opacity(0.08))
+
+                                VStack(alignment: .leading, spacing: 5) {
+                                    ForEach(terminalLines.indices, id: \.self) { idx in
+                                        Text(terminalLines[idx])
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .foregroundColor(terminalLines[idx].hasPrefix("$") ? Color.cyan : Color.green.opacity(0.92))
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                }
+                                .padding(12)
+                            }
+                            .background(Color(red: 18/255, green: 22/255, blue: 32/255).opacity(0.94), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(activeWindow == "Terminal" ? Color.blue.opacity(0.75) : Color.white.opacity(0.14), lineWidth: 1.2))
+                            .onTapGesture {
+                                activeWindow = "Terminal"
+                                HapticManager.trigger("light")
+                                showToast("已聚焦 Terminal 窗口")
+                            }
+
+                            // Window 2: Notes / Clipboard Demo
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 6) {
+                                    Circle().fill(Color.red.opacity(0.9)).frame(width: 9, height: 9)
+                                    Circle().fill(Color.yellow.opacity(0.9)).frame(width: 9, height: 9)
+                                    Circle().fill(Color.green.opacity(0.9)).frame(width: 9, height: 9)
+                                    Spacer()
+                                    Text("Notes — MyRemote Architecture")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundColor(HubTheme.inkSecondary)
+                                    Spacer()
+                                }
+                                Text("• ScreenCaptureKit + VideoToolbox H.265\n• Native Metal Zero-Copy Rendering\n• Native Portrait Slice Mode (≥1440px)\n• Bidirectional Clipboard & File Transfer")
+                                    .font(.system(size: 11.5))
+                                    .foregroundColor(HubTheme.inkPrimary)
+                                    .lineSpacing(3)
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.white.opacity(0.95), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(activeWindow == "Notes" ? Color.blue : Color.black.opacity(0.1), lineWidth: 1.2))
+                            .onTapGesture {
+                                activeWindow = "Notes"
+                                HapticManager.trigger("light")
+                                showToast("已聚焦 Notes 窗口")
+                            }
+                        }
+                        .padding(.top, 42)
+                        .padding(.horizontal, 16)
+
+                        // Simulated macOS Cursor
+                        Image(systemName: "cursorarrow")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundColor(.white)
+                            .shadow(color: .black.opacity(0.65), radius: 2, y: 1)
+                            .position(cursorPos)
+                            .allowsHitTesting(false)
+                    }
+                    .scaleEffect(demoScale)
+                    .offset(demoOffset)
+                    .clipped()
+                    .contentShape(Rectangle())
+                    .gesture(
+                        SpatialTapGesture()
+                            .onEnded { val in
+                                cursorPos = val.location
+                                HapticManager.trigger("light")
+                            }
+                    )
+                    .simultaneousGesture(
+                        MagnificationGesture()
+                            .onChanged { val in
+                                demoScale = min(2.5, max(1.0, lastScale * val))
+                            }
+                            .onEnded { _ in
+                                lastScale = demoScale
+                                if demoScale <= 1.02 {
+                                    withAnimation(.spring()) {
+                                        demoScale = 1.0
+                                        demoOffset = .zero
+                                    }
+                                    lastScale = 1.0
+                                    lastOffset = .zero
+                                }
+                            }
+                    )
+                    .simultaneousGesture(
+                        DragGesture()
+                            .onChanged { val in
+                                if demoScale > 1.02 {
+                                    demoOffset = CGSize(
+                                        width: lastOffset.width + val.translation.width,
+                                        height: lastOffset.height + val.translation.height
+                                    )
+                                } else {
+                                    cursorPos = val.location
+                                }
+                            }
+                            .onEnded { _ in
+                                lastOffset = demoOffset
+                            }
+                    )
+                    .onAppear {
+                        cursorPos = CGPoint(x: geo.size.width * 0.55, y: geo.size.height * 0.42)
+                    }
+                }
+
+                // Optional Quick Keyboard Bar
+                if showKeyboardBar {
+                    HStack(spacing: 8) {
+                        TextField("输入命令发送到演示终端…", text: $draftInput)
+                            .textFieldStyle(.roundedBorder)
+                            .submitLabel(.send)
+                            .onSubmit { sendDemoCommand() }
+                        Button("发送") { sendDemoCommand() }
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Color.blue, in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color(red: 22/255, green: 26/255, blue: 38/255))
+                }
+
+                // Bottom 4-Button Floating Dock (Matches Real Workspace)
+                HStack(spacing: 14) {
+                    demoDockButton(icon: "keyboard", label: "键盘", active: showKeyboardBar) {
+                        withAnimation(.easeInOut(duration: 0.18)) { showKeyboardBar.toggle() }
+                    }
+                    demoDockButton(icon: "doc.on.clipboard", label: "剪贴板", active: false) {
+                        UIPasteboard.general.string = "MyRemote Demo Clipboard Synced"
+                        HapticManager.trigger("success")
+                        showToast("已模拟同步 Mac 剪贴板到本机")
+                    }
+                    demoDockButton(icon: "arrow.up.left.and.arrow.down.right", label: "重置缩放", active: false) {
+                        withAnimation(.spring()) {
+                            demoScale = 1.0
+                            demoOffset = .zero
+                            lastScale = 1.0
+                            lastOffset = .zero
+                        }
+                        showToast("画面已重置为 100%")
+                    }
+                    demoDockButton(icon: "server.rack", label: "连真机", active: false) {
+                        onExit()
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color.black.opacity(0.75))
+            }
+
+            HubToastOverlay(text: toast, topPadding: 58)
+        }
+        .preferredColorScheme(.dark)
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) {
+                if toast.hasPrefix("演示模式") { toast = "" }
+            }
+        }
+    }
+
+    private func demoDockButton(icon: String, label: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+                Text(label)
+                    .font(.system(size: 10.5, weight: .medium))
+            }
+            .foregroundColor(active ? .cyan : .white.opacity(0.9))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .background(active ? Color.white.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+
+    private func sendDemoCommand() {
+        let cmd = draftInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cmd.isEmpty else { return }
+        terminalLines.append("$ \(cmd)")
+        terminalLines.append("✓ Executed in Demo Sandbox (\(activeWindow))")
+        if terminalLines.count > 8 {
+            terminalLines.removeFirst(terminalLines.count - 8)
+        }
+        draftInput = ""
+        HapticManager.trigger("success")
+        showToast("已发送指令：\(cmd)")
+    }
+
+    private func showToast(_ msg: String) {
+        withAnimation(.easeInOut(duration: 0.18)) { toast = msg }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            if toast == msg {
+                withAnimation(.easeInOut(duration: 0.2)) { toast = "" }
             }
         }
     }

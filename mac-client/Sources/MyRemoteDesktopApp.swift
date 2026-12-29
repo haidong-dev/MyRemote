@@ -32,10 +32,17 @@ private enum LightTheme {
 
 struct RootContentView: View {
     @ObservedObject var client: MacRemoteClient
+    @State private var isDemoMode: Bool = false
 
     var body: some View {
         ZStack {
-            if client.isInSession {
+            if isDemoMode {
+                Color(red: 0.043, green: 0.055, blue: 0.082).ignoresSafeArea()
+                MacInteractiveDemoView {
+                    isDemoMode = false
+                }
+                .preferredColorScheme(.dark)
+            } else if client.isInSession {
                 Color(red: 0.043, green: 0.055, blue: 0.082).ignoresSafeArea()
                 RemoteSessionView(client: client)
                     .preferredColorScheme(.dark)
@@ -58,8 +65,10 @@ struct RootContentView: View {
                 .ignoresSafeArea()
 
                 if !client.isAuthenticated {
-                    LoginView(client: client)
-                        .preferredColorScheme(.light)
+                    LoginView(client: client) {
+                        isDemoMode = true
+                    }
+                    .preferredColorScheme(.light)
                 } else {
                     DeviceLauncherView(client: client)
                         .preferredColorScheme(.light)
@@ -112,6 +121,7 @@ private struct AppIconBadge: View {
 
 private struct LoginView: View {
     @ObservedObject var client: MacRemoteClient
+    let onEnterDemo: () -> Void
 
     var body: some View {
         VStack(spacing: 26) {
@@ -171,6 +181,23 @@ private struct LoginView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(client.isLoggingIn)
+
+                Button {
+                    onEnterDemo()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "play.rectangle.fill")
+                            .font(.system(size: 12.5))
+                        Text("体验交互演示 (无需服务器)")
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9.5)
+                    .background(LightTheme.subtleBg, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(LightTheme.border, lineWidth: 1))
+                    .foregroundColor(LightTheme.textPrimary)
+                }
+                .buttonStyle(.plain)
             }
             .padding(22)
             .frame(width: 360)
@@ -846,5 +873,203 @@ private struct RemoteSessionView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+// MARK: - Interactive Demo View (Offline Preview & Mac App Store Review Sandbox)
+
+private struct MacInteractiveDemoView: View {
+    let onExit: () -> Void
+
+    @State private var activeWindow: String = "Terminal"
+    @State private var commandInput: String = ""
+    @State private var terminalLines: [String] = [
+        "$ uname -a",
+        "Darwin Mac-Studio.local arm64 · ScreenCaptureKit + VideoToolbox H.265",
+        "$ myremote status",
+        "● P2P Direct (DTLS/SRTP) · 2940x1912 Retina · 60 FPS · 9ms RTT"
+    ]
+    @State private var statusMessage: String = "演示模式 · 无需自建服务器即可体验 MyRemote 工作台"
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Top Session HUD
+            HStack(spacing: 14) {
+                Button(action: onExit) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "chevron.left")
+                        Text("退出交互演示")
+                    }
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.white.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                HStack(spacing: 6) {
+                    Circle().fill(Color.green).frame(width: 8, height: 8)
+                    Text("Demo MacBook Pro · H.265 · 60 FPS · 9ms · Metal")
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.9))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Color.white.opacity(0.08), in: Capsule())
+
+                Spacer()
+
+                Text(statusMessage)
+                    .font(.system(size: 12))
+                    .foregroundColor(.white.opacity(0.75))
+
+                Button("同步演示剪贴板") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString("MyRemote macOS Demo Clipboard Synced", forType: .string)
+                    statusMessage = "已同步远程剪贴板到本机"
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.blue.opacity(0.85), in: Capsule())
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 30)
+            .padding(.bottom, 12)
+            .background(Color.black.opacity(0.5))
+
+            // Simulated Remote macOS Desktop
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.11, green: 0.16, blue: 0.29),
+                        Color(red: 0.18, green: 0.14, blue: 0.34),
+                        Color(red: 0.08, green: 0.11, blue: 0.20)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                HStack(spacing: 24) {
+                    // Simulated Terminal Window
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 7) {
+                            Circle().fill(Color.red.opacity(0.9)).frame(width: 10, height: 10)
+                            Circle().fill(Color.yellow.opacity(0.9)).frame(width: 10, height: 10)
+                            Circle().fill(Color.green.opacity(0.9)).frame(width: 10, height: 10)
+                            Spacer()
+                            Text("Terminal — zsh (Remote Demo)")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(.white.opacity(0.75))
+                            Spacer()
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(Color.white.opacity(0.07))
+
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 7) {
+                                ForEach(terminalLines.indices, id: \.self) { idx in
+                                    Text(terminalLines[idx])
+                                        .font(.system(size: 12.5, design: .monospaced))
+                                        .foregroundColor(terminalLines[idx].hasPrefix("$") ? .cyan : .green.opacity(0.92))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            .padding(16)
+                        }
+
+                        Divider().background(Color.white.opacity(0.1))
+
+                        HStack(spacing: 8) {
+                            Text("$").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundColor(.cyan)
+                            TextField("输入命令体验远程键入…", text: $commandInput)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 13, design: .monospaced))
+                                .foregroundColor(.white)
+                                .onSubmit { runDemoCommand() }
+                            Button("发送") { runDemoCommand() }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.blue, in: RoundedRectangle(cornerRadius: 6))
+                        }
+                        .padding(12)
+                        .background(Color.black.opacity(0.25))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: 420)
+                    .background(Color(red: 0.07, green: 0.09, blue: 0.13).opacity(0.95), in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(activeWindow == "Terminal" ? Color.blue.opacity(0.8) : Color.white.opacity(0.14), lineWidth: 1.5))
+                    .onTapGesture { activeWindow = "Terminal"; statusMessage = "已聚焦远程 Terminal 窗口" }
+
+                    // Simulated Specs / Architecture Card
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 7) {
+                            Circle().fill(Color.red.opacity(0.9)).frame(width: 10, height: 10)
+                            Circle().fill(Color.yellow.opacity(0.9)).frame(width: 10, height: 10)
+                            Circle().fill(Color.green.opacity(0.9)).frame(width: 10, height: 10)
+                            Spacer()
+                            Text("MyRemote Architecture")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(LightTheme.textSecondary)
+                            Spacer()
+                        }
+
+                        Divider()
+
+                        VStack(alignment: .leading, spacing: 10) {
+                            demoBullet("ScreenCaptureKit + VideoToolbox H.265/H.264 硬件编码")
+                            demoBullet("Apple Metal 零拷贝渲染，2x Retina 原生像素清晰度")
+                            demoBullet("WebRTC P2P DTLS/SRTP 端到端加密，无带宽限速")
+                            demoBullet("双向剪贴板同步与 SCTP DataChannel 文件传输")
+                            demoBullet("完全开源 (MIT)，支持自建信令服务器，零广告")
+                        }
+
+                        Spacer()
+
+                        Button("连接我的自建服务器 →") { onExit() }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(LightTheme.accentBlue, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    .padding(18)
+                    .frame(width: 340, height: 420)
+                    .background(Color.white.opacity(0.96), in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(activeWindow == "Notes" ? Color.blue : Color.black.opacity(0.1), lineWidth: 1.5))
+                    .onTapGesture { activeWindow = "Notes"; statusMessage = "已聚焦远程介绍窗口" }
+                }
+                .padding(32)
+            }
+        }
+    }
+
+    private func demoBullet(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 13))
+                .foregroundColor(LightTheme.accentBlue)
+                .padding(.top, 1)
+            Text(text)
+                .font(.system(size: 13))
+                .foregroundColor(LightTheme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func runDemoCommand() {
+        let cmd = commandInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cmd.isEmpty else { return }
+        terminalLines.append("$ \(cmd)")
+        terminalLines.append("✓ Executed in Demo Sandbox")
+        commandInput = ""
+        statusMessage = "已向演示终端发送：\(cmd)"
     }
 }

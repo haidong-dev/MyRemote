@@ -1,6 +1,8 @@
 # Build artifacts & compiled binaries
 bin/
 dist/
+dist-release/
+appstore/build/
 build/
 .build/
 *.ipa
