@@ -2,7 +2,7 @@
 
 **Native, ultra-low-latency open-source remote desktop built specifically for Mac + iPhone.**
 
-[中文文档 (README_CN.md)](./README_CN.md) · [License (MIT)](./LICENSE) · [Security](./SECURITY.md)
+[中文文档 (README_CN.md)](./README_CN.md) · [Gitee Mirror (国内镜像)](https://gitee.com/xu-haidong2026/MyRemote) · [License (MIT)](./LICENSE) · [Security](./SECURITY.md)
 
 ---
 

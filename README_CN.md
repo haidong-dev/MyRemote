@@ -1,6 +1,6 @@
 # MyRemote — 专为 Mac + iPhone 打造的极简原生开源远程桌面
 
-[English Documentation (README.md)](./README.md) · [MIT 开源协议](./LICENSE) · [安全说明](./SECURITY.md)
+[English Documentation (README.md)](./README.md) · [GitHub 主仓库](https://github.com/haidong-dev/MyRemote) · [Gitee 国内镜像](https://gitee.com/xu-haidong2026/MyRemote) · [MIT 开源协议](./LICENSE) · [安全说明](./SECURITY.md)
 
 ---
 
