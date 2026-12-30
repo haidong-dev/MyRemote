@@ -646,6 +646,7 @@ private struct DeviceCard: View {
 
 private struct RemoteSessionView: View {
     @ObservedObject var client: MacRemoteClient
+    @ObservedObject private var multiWin = MultiMonitorWindowManager.shared
     @State private var showHUD = true
     @State private var showDrawer = false
     @State private var unlockPwd = ""
@@ -683,6 +684,19 @@ private struct RemoteSessionView: View {
                                 .padding(.vertical, 3)
                                 .background(d.active ? Color.blue : Color.white.opacity(0.08), in: Capsule())
                             }
+                            Button(multiWin.hasOpenWindows ? "关闭副窗" : "分屏多窗") {
+                                multiWin.toggleSecondaryWindows(primary: client)
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11, weight: .semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                multiWin.hasOpenWindows
+                                    ? Color.orange.opacity(0.85)
+                                    : Color.purple.opacity(0.75),
+                                in: Capsule()
+                            )
                         }
                     }
 
@@ -701,6 +715,7 @@ private struct RemoteSessionView: View {
                     .font(.system(size: 12))
 
                     Button("断开") {
+                        MultiMonitorWindowManager.shared.closeAll()
                         client.disconnectRemote(manual: true)
                     }
                     .buttonStyle(.plain)
@@ -790,11 +805,14 @@ private struct RemoteSessionView: View {
 
                         if client.displays.count > 1 {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("显示器切换（支持三指左右滑 / 屏幕边缘切屏）").font(.system(size: 12)).foregroundColor(.white.opacity(0.55))
+                                Text("远程多屏（⌃⌥1~4 直达 · ⌃⌥←→ / 贴边切屏）").font(.system(size: 12)).foregroundColor(.white.opacity(0.55))
                                 HStack(spacing: 8) {
                                     ForEach(client.displays) { d in
                                         drawerChip(d.label, active: d.active) { client.switchDisplay(id: d.id) }
                                     }
+                                }
+                                drawerAction(multiWin.hasOpenWindows ? "关闭所有分屏副窗" : "开启分屏多窗（1:1 同步显示所有远程屏）") {
+                                    multiWin.toggleSecondaryWindows(primary: client)
                                 }
                             }
                         }

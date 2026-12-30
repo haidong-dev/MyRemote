@@ -17,6 +17,10 @@
 
 ## Highlights
 
+- **Full Multi-Monitor Workstation Support (`v2.3` — Single-Window Seamless Switch + True 1:1 Multi-Window)**:
+  - **True 1:1 Multi-Window Display Mapping (macOS Client)**: Click **Split Multi-Window (`分屏多窗`)** to spawn independent native Metal windows for every secondary display on your remote Mac (auto-placed onto your local secondary monitors if connected) — glide your mouse and share one keyboard across both remote screens with zero manual switching!
+  - **Keyboard Shortcuts & Edge-Crossing Auto-Switch**: Press `Ctrl+Option+1..4` to jump directly to Display 1–4, `Ctrl+Option+←/→` to cycle screens, or push your cursor to the left/right screen edge to glide across remote monitors automatically.
+  - **Voice & Mobile Multi-Screen Switching**: Say *"switch to second display"* / *"切到副屏"* / *"切回主屏"* for 0ms display switching, or tap the top-bar `主屏 | 屏2` pill on iPhone.
 - **Open-Source Skydive-Style Live Voice Control (`v2.2` — Hands-Free + Interrupt & Steer)**:
   - **Hold-to-Talk & Hands-Free Voice Readout**: Native Apple `SFSpeechRecognizer` streams your words live as you hold the voice button (slide up to cancel, release to execute) and `AVSpeechSynthesizer` reads concise results & high-risk confirmation prompts aloud.
   - **Real-Time Mid-Task Interrupt & Steer (`ai_steer`)**: Speak mid-task (e.g. *"don't click that, click the second one"*) to redirect the running AI loop instantly without starting over.

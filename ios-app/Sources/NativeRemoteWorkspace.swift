@@ -679,6 +679,38 @@ struct NativeRemoteWorkspace: View {
                             .transition(.opacity)
                     }
 
+                    // Subtle multi-display quick-switch pill at top of Manual Desktop view when remote Mac has 2+ screens
+                    if isManualControlMode && !client.isLocalTakeover && !keyboardOpen && client.displays.count > 1 {
+                        VStack {
+                            HStack(spacing: 4) {
+                                ForEach(client.displays) { d in
+                                    Button {
+                                        HapticManager.trigger("light")
+                                        client.switchDisplay(id: d.id)
+                                    } label: {
+                                        Text(d.isMain ? "主屏" : "屏\(d.index)")
+                                            .font(.system(size: 11, weight: d.isActive ? .bold : .medium))
+                                            .foregroundColor(d.isActive ? .white : Color.white.opacity(0.72))
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(
+                                                d.isActive ? accent : Color.clear,
+                                                in: Capsule()
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(3)
+                            .background(Color.black.opacity(0.62), in: Capsule())
+                            .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.7))
+                            .padding(.top, 8)
+                            Spacer()
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .allowsHitTesting(true)
+                    }
+
                     // Subtle visual click pulse when AI clicks in live Manual Desktop view
                     if isManualControlMode && (!client.isPortraitMode || client.aiClickCropped), let pt = client.aiClickPoint {
                         GeometryReader { geo in
@@ -931,6 +963,32 @@ struct NativeRemoteWorkspace: View {
                     }
 
                     Spacer()
+
+                    if client.displays.count > 1 {
+                        Menu {
+                            ForEach(client.displays) { d in
+                                Button {
+                                    HapticManager.trigger("light")
+                                    client.switchDisplay(id: d.id)
+                                } label: {
+                                    Label(d.isMain ? "屏 \(d.index) · 主屏" : "屏 \(d.index) · 副屏", systemImage: d.isActive ? "checkmark.circle.fill" : "display")
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "display.2")
+                                    .font(.system(size: 12, weight: .semibold))
+                                if let cur = client.displays.first(where: { $0.isActive }) {
+                                    Text(cur.isMain ? "主屏" : "屏\(cur.index)")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                }
+                            }
+                            .foregroundColor(Color(red: 125/255, green: 211/255, blue: 252/255))
+                            .padding(.horizontal, 9)
+                            .frame(height: 34)
+                            .background(Color.white.opacity(0.07), in: Capsule())
+                        }
+                    }
 
                     Button {
                         HapticManager.trigger("light")

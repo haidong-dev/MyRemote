@@ -45,6 +45,8 @@ type SignalMessage struct {
 	Portrait   bool            `json:"portrait,omitempty"`
 	Codec      string          `json:"codec,omitempty"`
 	IceRestart bool            `json:"ice_restart,omitempty"`
+	DisplayID  uint32          `json:"display_id,omitempty"`
+	AuxStream  bool            `json:"aux_stream,omitempty"`
 	Payload    json.RawMessage `json:"payload,omitempty"`
 }
 

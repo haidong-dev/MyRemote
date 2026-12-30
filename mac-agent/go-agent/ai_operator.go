@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -36,21 +37,29 @@ type aiUIElement struct {
 	NY    int    `json:"ny"`
 }
 
+type aiDisplaySummary struct {
+	Index  int  `json:"index"`
+	ID     int  `json:"id"`
+	Main   bool `json:"main"`
+	Active bool `json:"active"`
+}
+
 type aiSnapshotResp struct {
-	Type            string        `json:"type"`
-	ReqID           string        `json:"req_id"`
-	ImageB64        string        `json:"image_b64"`
-	Width           int           `json:"width"`
-	Height          int           `json:"height"`
-	LogicalWidth    int           `json:"logical_width"`
-	LogicalHeight   int           `json:"logical_height"`
-	FrontApp        string        `json:"front_app"`
-	RunningApps     []string      `json:"running_apps"`
-	UIElements      []aiUIElement `json:"ui_elements,omitempty"`
-	IsPortraitSlice bool          `json:"is_portrait_slice"`
-	Cropped         bool          `json:"cropped"`
-	Locked          bool          `json:"locked"`
-	Error           string        `json:"error"`
+	Type            string             `json:"type"`
+	ReqID           string             `json:"req_id"`
+	ImageB64        string             `json:"image_b64"`
+	Width           int                `json:"width"`
+	Height          int                `json:"height"`
+	LogicalWidth    int                `json:"logical_width"`
+	LogicalHeight   int                `json:"logical_height"`
+	FrontApp        string             `json:"front_app"`
+	RunningApps     []string           `json:"running_apps"`
+	UIElements      []aiUIElement      `json:"ui_elements,omitempty"`
+	Displays        []aiDisplaySummary `json:"displays,omitempty"`
+	IsPortraitSlice bool               `json:"is_portrait_slice"`
+	Cropped         bool               `json:"cropped"`
+	Locked          bool               `json:"locked"`
+	Error           string             `json:"error"`
 }
 
 type aiModelDecision struct {
@@ -643,6 +652,8 @@ func (op *aiOperator) runLoop(ctx context.Context, taskID, instruction string) {
 			waitDur = 900 * time.Millisecond
 		case "type":
 			waitDur = 600 * time.Millisecond
+		case "switch_display":
+			waitDur = 750 * time.Millisecond
 		case "wait":
 			waitDur = 0
 		case "scroll":
@@ -1098,6 +1109,16 @@ func tryFastPathDecision(instruction string) (aiModelDecision, bool) {
 		return aiModelDecision{Thought: "快路径撤销", Status: "撤销上一步", Summary: "已撤销", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "z"}, FinishAfter: true}, true
 	case "回到桌面", "显示桌面":
 		return aiModelDecision{Thought: "快路径显示桌面", Status: "切换到桌面", Summary: "已回到桌面", Risk: "low", Action: "open_app", App: "Finder", FinishAfter: true}, true
+	case "切到副屏", "切换到副屏", "切换副屏", "切到第二个屏幕", "切换到第二个屏幕", "切到二号屏", "切到屏2", "切到2号屏", "看副屏":
+		return aiModelDecision{Thought: "快路径切换远程多屏", Status: "切换到副屏（屏 2）", Summary: "已切换到副屏（屏 2）", Risk: "low", Action: "switch_display", Text: "2", FinishAfter: true}, true
+	case "切到第三个屏幕", "切换到第三个屏幕", "切到三号屏", "切到屏3", "切到3号屏":
+		return aiModelDecision{Thought: "快路径切换远程多屏", Status: "切换到屏 3", Summary: "已切换到屏 3", Risk: "low", Action: "switch_display", Text: "3", FinishAfter: true}, true
+	case "切回主屏", "切到主屏", "切换到主屏", "切到第一个屏幕", "切到屏1", "切到1号屏", "回主屏":
+		return aiModelDecision{Thought: "快路径切回主屏", Status: "切换回主屏", Summary: "已切回主屏", Risk: "low", Action: "switch_display", Text: "main", FinishAfter: true}, true
+	case "切换屏幕", "换个屏幕", "下一个屏幕", "切到下一个屏幕", "切到右边屏幕", "切到右侧屏幕", "往右切屏":
+		return aiModelDecision{Thought: "快路径切换下一块屏", Status: "切换到下一块屏幕", Summary: "已切换到下一块屏幕", Risk: "low", Action: "switch_display", Text: "next", FinishAfter: true}, true
+	case "上一个屏幕", "切到上一个屏幕", "切到左边屏幕", "切到左侧屏幕", "往左切屏":
+		return aiModelDecision{Thought: "快路径切换上一块屏", Status: "切换到上一块屏幕", Summary: "已切换到上一块屏幕", Risk: "low", Action: "switch_display", Text: "prev", FinishAfter: true}, true
 	}
 
 	// 2. Instant single-app launch/switch (< 0.6s, FinishAfter: true), e.g. "打开微信" / "切到备忘录"
@@ -1411,6 +1432,23 @@ func (op *aiOperator) executeAction(ctx context.Context, dec aiModelDecision, sn
 		op.sess.sendHelper(hb)
 		return "快捷键 " + strings.Join(keys, "+"), nil
 
+	case "switch_display":
+		arg := strings.ToLower(strings.TrimSpace(dec.Text))
+		payload := map[string]any{"type": "ai_switch_display"}
+		switch arg {
+		case "main", "prev", "next":
+			payload["direction"] = arg
+		default:
+			if idx, err := strconv.Atoi(arg); err == nil && idx >= 1 {
+				payload["index"] = idx
+			} else {
+				payload["direction"] = "next"
+			}
+		}
+		b, _ := json.Marshal(payload)
+		op.sess.sendHelper(b)
+		return "已切换远程屏幕 (" + arg + ")", nil
+
 	case "wait":
 		ms := dec.MS
 		if ms <= 0 {
@@ -1531,8 +1569,9 @@ func (op *aiOperator) queryVisionDecision(
 6. scroll：滚动页面。参数 dy（负数向下滚如 -420，正数向上滚如 420），可选 dx、x、y。
 7. drag：拖拽。参数 x, y, x2, y2 (0-1000)。
 8. wait：等待页面加载。参数 ms (300-2500)。
-9. done：确认从最新截图中任务已经完成！参数 summary（简短中文汇报结果，<=28字）。
-10. fail：确实无法完成时退出。参数 summary（说明原因，<=28字）。
+9. switch_display：远程 Mac 接了多块显示器时切换当前屏幕。参数 text 填 "main" / "next" / "prev" 或屏幕序号 "1" / "2" / "3"。
+10. done：确认从最新截图中任务已经完成！参数 summary（简短中文汇报结果，<=28字）。
+11. fail：确实无法完成时退出。参数 summary（说明原因，<=28字）。
 
 【原则与安全护栏】
 - 极速优先：能用 open_url 一步查出结果的绝不绕弯；浏览器切网址优先 open_url 或 hotkey ["cmd","l"]。
@@ -1558,6 +1597,20 @@ func (op *aiOperator) queryVisionDecision(
 	}
 	if len(snap.RunningApps) > 0 {
 		userText.WriteString(fmt.Sprintf("【已运行应用】%s\n", strings.Join(snap.RunningApps, "、")))
+	}
+	if len(snap.Displays) > 1 {
+		var parts []string
+		for _, d := range snap.Displays {
+			tag := fmt.Sprintf("屏%d", d.Index)
+			if d.Main {
+				tag += "(主屏)"
+			}
+			if d.Active {
+				tag += "[当前]"
+			}
+			parts = append(parts, tag)
+		}
+		userText.WriteString(fmt.Sprintf("【远程多屏状态】共 %d 块显示器：%s（可用 switch_display 切换查看其他屏幕）\n", len(snap.Displays), strings.Join(parts, "、")))
 	}
 	if len(snap.UIElements) > 0 {
 		userText.WriteString("【前台可交互控件精确坐标（0-1000，点击按钮或输入框时优先直接采用以下精确坐标）】\n")

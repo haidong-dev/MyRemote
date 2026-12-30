@@ -543,7 +543,7 @@ final class RemoteMetalContainerNSView: NSView, RTCVideoRenderer {
             payload["button"] = button
         }
         client?.sendInput(payload)
-        if !isDrag {
+        if !isDrag && client?.isAuxStream != true {
             checkEdgeDisplayCrossing(normX: pt.x, now: now)
         }
     }
@@ -942,6 +942,17 @@ final class RemoteMetalContainerNSView: NSView, RTCVideoRenderer {
                 "shift": shift
             ])
             return
+        }
+
+        // Ctrl+Option+1/2/3/4 -> jump directly to remote physical Display 1..4
+        if ctrl && alt && !meta && !shift {
+            let directMap: [String: Int] = ["Digit1": 1, "Digit2": 2, "Digit3": 3, "Digit4": 4]
+            if let idx = directMap[code] {
+                if isDown {
+                    client?.switchDisplayByIndex(idx)
+                }
+                return
+            }
         }
 
         // Ctrl+Option+Left/Right -> instant remote physical display switch

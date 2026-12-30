@@ -102,6 +102,10 @@ final class MacRemoteClient: NSObject, ObservableObject {
     @Published var isScreenLocked: Bool = false
     @Published var displays: [RemoteDisplayInfo] = []
 
+    @Published var isAuxStream: Bool = false
+    @Published var targetDisplayID: Int = 0
+    @Published var auxWindowLabel: String = ""
+
     let localAgentId: String?
 
     private static let serverKey = "myremote.desktop.server"
@@ -802,7 +806,7 @@ final class MacRemoteClient: NSObject, ObservableObject {
                 peer.setLocalDescription(sdp) { [weak self] err2 in
                     Task { @MainActor in
                         guard let self, self.sessionGen == myGen, err2 == nil else { return }
-                        self.sendSignal([
+                        var offerMsg: [String: Any] = [
                             "type": "offer",
                             "target_id": device.id,
                             "session_id": self.activeSessionId,
@@ -812,7 +816,14 @@ final class MacRemoteClient: NSObject, ObservableObject {
                                 "type": "offer",
                                 "sdp": sdp.sdp
                             ]
-                        ])
+                        ]
+                        if self.targetDisplayID > 0 {
+                            offerMsg["display_id"] = self.targetDisplayID
+                        }
+                        if self.isAuxStream {
+                            offerMsg["aux_stream"] = true
+                        }
+                        self.sendSignal(offerMsg)
                         self.offerSentForCurrentPC = true
                         for c in self.pendingLocalCandidates {
                             self.sendSignal([
@@ -934,6 +945,27 @@ final class MacRemoteClient: NSObject, ObservableObject {
         if let d = displays.first(where: { $0.id == id }) {
             showToast("已切换至 \(d.label)（\(d.width)×\(d.height)）")
         }
+    }
+
+    func connectAsAuxDisplay(device: DesktopRemoteDevice, display: RemoteDisplayInfo, from primary: MacRemoteClient) {
+        self.isAuxStream = true
+        self.targetDisplayID = display.id
+        self.auxWindowLabel = display.label
+        self.serverURL = primary.serverURL
+        self.password = primary.password
+        self.iceServers = primary.iceServers
+        self.iceFetchedAt = primary.iceFetchedAt
+        self.iceExpiresAt = primary.iceExpiresAt
+        self.wsToken = primary.wsToken
+        self.wsTokenExpiresAt = primary.wsTokenExpiresAt
+        self.isAuthenticated = true
+        connectSignaling()
+        connectToDevice(device)
+    }
+
+    func switchDisplayByIndex(_ oneBasedIndex: Int) {
+        guard oneBasedIndex >= 1 && oneBasedIndex <= displays.count else { return }
+        switchDisplay(id: displays[oneBasedIndex - 1].id)
     }
 
     @discardableResult

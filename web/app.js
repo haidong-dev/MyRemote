@@ -848,7 +848,8 @@
         cachedAllApps = msg.apps || [];
         if (activeAppTab === "all") renderAllApps(cachedAllApps);
       } else if (msg.type === "display_list") {
-        renderDisplayList(msg.displays || []);
+        window.__myremoteDisplays = msg.displays || [];
+        renderDisplayList(window.__myremoteDisplays);
       } else if (msg.type === "focus_text" && msg.editable && isTouchDevice) {
         if (!imeOpen) {
           notifyNative({ type: "haptic", style: "light" });
@@ -2465,6 +2466,29 @@
     }
     if (isMacLockedOverlayOpen()) return;
     if (!isTouchDevice && (e.isComposing || e.keyCode === 229)) return;
+
+    // Multi-Monitor Keyboard Shortcuts: Ctrl+Alt+1..4 (direct display jump) & Ctrl+Alt+ArrowLeft/Right (adjacent display)
+    if (!isTouchDevice && e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey) {
+      const dispList = window.__myremoteDisplays || [];
+      if (dispList.length > 1) {
+        const directIdx = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 }[e.code];
+        if (directIdx !== undefined && dispList[directIdx]) {
+          e.preventDefault();
+          sendInput({ type: "switch_display", id: dispList[directIdx].id });
+          showToast(`已切换至 ${dispList[directIdx].main ? "主屏" : "屏 " + dispList[directIdx].index}`);
+          return;
+        }
+        if (e.code === "ArrowLeft" || e.code === "ArrowRight") {
+          e.preventDefault();
+          const curIdx = Math.max(0, dispList.findIndex((d) => d.active));
+          const delta = e.code === "ArrowRight" ? 1 : -1;
+          const nextIdx = (curIdx + delta + dispList.length) % dispList.length;
+          sendInput({ type: "switch_display", id: dispList[nextIdx].id });
+          showToast(`已切换至 ${dispList[nextIdx].main ? "主屏" : "屏 " + dispList[nextIdx].index}`);
+          return;
+        }
+      }
+    }
 
     // Allow Escape to pass to remote Mac when fullscreen keyboard lock is active (Chrome exits fullscreen on long-press Esc!)
     if (e.code === "Escape" && document.fullscreenElement && !keyboardLocked) {

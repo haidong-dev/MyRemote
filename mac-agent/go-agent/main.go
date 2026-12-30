@@ -57,6 +57,8 @@ type SignalMessage struct {
 	Portrait   bool            `json:"portrait,omitempty"`
 	Codec      string          `json:"codec,omitempty"`
 	IceRestart bool            `json:"ice_restart,omitempty"`
+	DisplayID  uint32          `json:"display_id,omitempty"`
+	AuxStream  bool            `json:"aux_stream,omitempty"`
 	Payload    json.RawMessage `json:"payload,omitempty"`
 }
 
@@ -191,22 +193,62 @@ func (b *wsBridge) send(msg SignalMessage) {
 type sessionHolder struct {
 	mu  sync.Mutex
 	cur *ActiveSession
+	aux map[string]*ActiveSession // Secondary multi-monitor streams keyed by controllerID (max 4)
 }
 
 func (h *sessionHolder) closeActive() {
 	h.mu.Lock()
 	s := h.cur
 	h.cur = nil
+	var auxList []*ActiveSession
+	for k, a := range h.aux {
+		auxList = append(auxList, a)
+		delete(h.aux, k)
+	}
 	h.mu.Unlock()
+	for _, a := range auxList {
+		a.close()
+	}
 	if s != nil {
 		s.close()
 	}
+}
+
+func (h *sessionHolder) findSession(controllerID, sessionID string) *ActiveSession {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.cur != nil && h.cur.controllerID == controllerID && sessionIDMatches(h.cur.sessionID, sessionID) {
+		return h.cur
+	}
+	if a, ok := h.aux[controllerID]; ok && sessionIDMatches(a.sessionID, sessionID) {
+		return a
+	}
+	return nil
+}
+
+func (h *sessionHolder) removeSession(target *ActiveSession) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.cur == target {
+		h.cur = nil
+		return true
+	}
+	if h.aux != nil && target != nil {
+		if a, ok := h.aux[target.controllerID]; ok && a == target {
+			delete(h.aux, target.controllerID)
+			return true
+		}
+	}
+	return false
 }
 
 func (h *sessionHolder) status() (bool, string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.cur != nil && !h.cur.isClosed() {
+		if len(h.aux) > 0 {
+			return true, fmt.Sprintf("%s · %d屏", h.cur.codecLabel, len(h.aux)+1)
+		}
 		return true, h.cur.codecLabel
 	}
 	return false, ""
@@ -1730,24 +1772,15 @@ func handleIncomingSignal(
 	getFreshICE func(bool) []webrtc.ICEServer,
 ) {
 	onSessionClosed := func(closedSess *ActiveSession) {
-		holder.mu.Lock()
-		cleared := false
-		if holder.cur == closedSess {
-			holder.cur = nil
-			cleared = true
-		}
-		holder.mu.Unlock()
-		if cleared {
+		if holder.removeSession(closedSess) {
 			go writeStatusFile(holder, deviceName)
 		}
 	}
 
 	switch msg.Type {
 	case "input_fallback":
-		holder.mu.Lock()
-		s := holder.cur
-		holder.mu.Unlock()
-		if s != nil && s.controllerID == msg.FromID && sessionIDMatches(s.sessionID, msg.SessionID) && !s.isClosed() && len(msg.Payload) > 0 {
+		s := holder.findSession(msg.FromID, msg.SessionID)
+		if s != nil && !s.isClosed() && len(msg.Payload) > 0 {
 			s.handleInputMessage(msg.Payload)
 		}
 
@@ -1763,12 +1796,10 @@ func handleIncomingSignal(
 		}
 		offer.SDP = stripBlockedCandidatesFromSDP(offer.SDP)
 
-		// Seamless ICE Restart path: keep capture-helper and current screen mode intact when same controller switches Wi-Fi <-> 5G
-		holder.mu.Lock()
+		// Seamless ICE Restart path (works for both primary and aux multi-monitor streams)
 		if msg.IceRestart {
-			cur := holder.cur
-			holder.mu.Unlock()
-			if cur != nil && cur.controllerID == msg.FromID && sessionIDMatches(cur.sessionID, msg.SessionID) && !cur.isClosed() {
+			cur := holder.findSession(msg.FromID, msg.SessionID)
+			if cur != nil && !cur.isClosed() {
 				if err := cur.handleICERestart(offer, sendSignal); err == nil {
 					return
 				} else {
@@ -1785,16 +1816,74 @@ func handleIncomingSignal(
 			return
 		}
 
+		hasHEVC := strings.Contains(strings.ToLower(offer.SDP), "h265/90000")
+		wantHEVC := (strings.EqualFold(msg.Codec, "hevc") || hasHEVC) && hasHEVC
+		if strings.EqualFold(msg.Codec, "h264") {
+			wantHEVC = false
+		}
+
+		// Multi-Monitor Auxiliary Stream (opens a parallel hardware stream for Display 2/3 without taking over primary!)
+		if msg.AuxStream {
+			holder.mu.Lock()
+			if holder.aux == nil {
+				holder.aux = make(map[string]*ActiveSession)
+			}
+			oldAux := holder.aux[msg.FromID]
+			delete(holder.aux, msg.FromID)
+			auxCount := len(holder.aux)
+			holder.mu.Unlock()
+			if oldAux != nil {
+				oldAux.close()
+			}
+			if auxCount >= 4 {
+				errPayload, _ := json.Marshal(map[string]string{"error": "最多同时开启 4 个副屏窗口"})
+				sendSignal(SignalMessage{Type: "error", TargetID: msg.FromID, SessionID: msg.SessionID, Payload: errPayload})
+				return
+			}
+			freshICE := getFreshICE(true)
+			sess, err := startSession(msg.FromID, msg.SessionID, offer, false, wantHEVC, msg.DisplayID, true, freshICE, helperPath, sendSignal, onSessionClosed)
+			if err != nil {
+				log.Printf("[agent] aux startSession(display=%d) error: %v", msg.DisplayID, err)
+				errPayload, _ := json.Marshal(map[string]string{"error": fmt.Sprintf("启动副屏画面失败: %v", err)})
+				sendSignal(SignalMessage{Type: "error", TargetID: msg.FromID, SessionID: msg.SessionID, Payload: errPayload})
+				return
+			}
+			holder.mu.Lock()
+			if sess.isClosed() {
+				holder.mu.Unlock()
+				return
+			}
+			if holder.aux == nil {
+				holder.aux = make(map[string]*ActiveSession)
+			}
+			holder.aux[msg.FromID] = sess
+			holder.mu.Unlock()
+			log.Printf("[agent] aux multi-monitor stream active: controller=%s display_id=%d", msg.FromID, msg.DisplayID)
+			go writeStatusFile(holder, deviceName)
+			return
+		}
+
+		holder.mu.Lock()
 		var old *ActiveSession
 		var oldControllerID, oldSessionID string
+		var oldAuxList []*ActiveSession
 		if holder.cur != nil {
 			old = holder.cur
 			oldControllerID = old.controllerID
 			oldSessionID = old.sessionID
 			holder.cur = nil
 		}
+		if oldControllerID != "" && oldControllerID != msg.FromID {
+			for k, a := range holder.aux {
+				oldAuxList = append(oldAuxList, a)
+				delete(holder.aux, k)
+			}
+		}
 		holder.mu.Unlock()
 
+		for _, a := range oldAuxList {
+			a.close()
+		}
 		if old != nil {
 			if oldControllerID != "" && oldControllerID != msg.FromID {
 				old.sendDataChannel([]byte(`{"type":"local_takeover","reason":"taken_over"}`))
@@ -1804,13 +1893,8 @@ func handleIncomingSignal(
 			old.close()
 		}
 
-		hasHEVC := strings.Contains(strings.ToLower(offer.SDP), "h265/90000")
-		wantHEVC := (strings.EqualFold(msg.Codec, "hevc") || hasHEVC) && hasHEVC
-		if strings.EqualFold(msg.Codec, "h264") {
-			wantHEVC = false
-		}
 		freshICE := getFreshICE(true)
-		sess, err := startSession(msg.FromID, msg.SessionID, offer, msg.Portrait, wantHEVC, freshICE, helperPath, sendSignal, onSessionClosed)
+		sess, err := startSession(msg.FromID, msg.SessionID, offer, msg.Portrait, wantHEVC, msg.DisplayID, false, freshICE, helperPath, sendSignal, onSessionClosed)
 		if err != nil {
 			log.Printf("[agent] startSession error: %v", err)
 			errPayload, _ := json.Marshal(map[string]string{"error": fmt.Sprintf("启动远程画面失败: %v", err)})
@@ -1848,21 +1932,30 @@ func handleIncomingSignal(
 		if isBlockedCandidateString(cand.Candidate) {
 			return
 		}
-		holder.mu.Lock()
-		s := holder.cur
-		holder.mu.Unlock()
-		if s != nil && s.controllerID == msg.FromID && s.pc != nil && sessionIDMatches(s.sessionID, msg.SessionID) {
+		s := holder.findSession(msg.FromID, msg.SessionID)
+		if s != nil && s.pc != nil {
 			_ = s.pc.AddICECandidate(cand)
 		}
 
 	case "disconnect":
 		holder.mu.Lock()
 		var toClose *ActiveSession
+		var auxToClose []*ActiveSession
 		if holder.cur != nil && holder.cur.controllerID == msg.FromID && sessionIDMatches(holder.cur.sessionID, msg.SessionID) {
 			toClose = holder.cur
 			holder.cur = nil
+			for k, a := range holder.aux {
+				auxToClose = append(auxToClose, a)
+				delete(holder.aux, k)
+			}
+		} else if a, ok := holder.aux[msg.FromID]; ok && sessionIDMatches(a.sessionID, msg.SessionID) {
+			toClose = a
+			delete(holder.aux, msg.FromID)
 		}
 		holder.mu.Unlock()
+		for _, a := range auxToClose {
+			a.close()
+		}
 		if toClose != nil {
 			toClose.close()
 			go writeStatusFile(holder, deviceName)
@@ -2278,6 +2371,8 @@ func startSession(
 	offer webrtc.SessionDescription,
 	startPortrait bool,
 	useHEVC bool,
+	targetDisplayID uint32,
+	isAux bool,
 	iceServers []webrtc.ICEServer,
 	helperPath string,
 	sendWS func(SignalMessage),
@@ -2656,11 +2751,17 @@ func startSession(
 	}
 
 	var helperArgs []string
-	if startPortrait {
+	if startPortrait && !isAux {
 		helperArgs = append(helperArgs, "--portrait")
 	}
 	if useHEVC {
 		helperArgs = append(helperArgs, "--hevc")
+	}
+	if targetDisplayID > 0 {
+		helperArgs = append(helperArgs, "--display-id", strconv.FormatUint(uint64(targetDisplayID), 10))
+	}
+	if isAux {
+		helperArgs = append(helperArgs, "--aux")
 	}
 	cmd := exec.Command(helperPath, helperArgs...)
 	stdinPipe, err := cmd.StdinPipe()

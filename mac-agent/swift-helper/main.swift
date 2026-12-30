@@ -1563,6 +1563,22 @@ final class CaptureController: @unchecked Sendable {
             captureRect = CGDisplayBounds(targetID)
         }
         let uiElements = Self.extractFrontWindowUIElements(in: captureRect)
+        var displaysSummary: [[String: Any]] = []
+        if #available(macOS 14.0, *),
+           let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) {
+            let mainID = CGMainDisplayID()
+            let sorted = content.displays.sorted {
+                CGDisplayBounds($0.displayID).origin.x < CGDisplayBounds($1.displayID).origin.x
+            }
+            displaysSummary = sorted.enumerated().map { idx, d in
+                [
+                    "index": idx + 1,
+                    "id": Int(d.displayID),
+                    "main": d.displayID == mainID,
+                    "active": d.displayID == currentDisplayID
+                ]
+            }
+        }
 
         writeControlJSON([
             "type": "ai_snapshot_resp",
@@ -1575,6 +1591,7 @@ final class CaptureController: @unchecked Sendable {
             "front_app": frontAppName,
             "running_apps": runningNames,
             "ui_elements": uiElements,
+            "displays": displaysSummary,
             "is_portrait_slice": isSlice,
             "cropped": didCropSlice,
             "locked": Self.isScreenLocked()
@@ -1913,15 +1930,40 @@ final class CaptureController: @unchecked Sendable {
         }
     }
 
-    func startMainDisplay() async throws {
+    func switchDisplayByCommand(index: Int, direction: String) async {
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return }
+        let sorted = content.displays.sorted {
+            CGDisplayBounds($0.displayID).origin.x < CGDisplayBounds($1.displayID).origin.x
+        }
+        guard !sorted.isEmpty else { return }
+        var targetID = currentDisplayID
+        if index >= 1 && index <= sorted.count {
+            targetID = sorted[index - 1].displayID
+        } else if direction == "main" {
+            targetID = CGMainDisplayID()
+        } else if direction == "next" || direction == "prev" {
+            let curIdx = sorted.firstIndex(where: { $0.displayID == currentDisplayID }) ?? 0
+            let delta = (direction == "prev") ? -1 : 1
+            let nextIdx = (curIdx + delta + sorted.count) % sorted.count
+            targetID = sorted[nextIdx].displayID
+        }
+        if targetID != currentDisplayID {
+            await applyVideoPrefs(displayID: targetID)
+            await listDisplays()
+        }
+    }
+
+    func startMainDisplay(targetDisplayID: CGDirectDisplayID = 0) async throws {
         await stopStream()
         isSlice = false
         if desiredZoomSteps == 0 {
             resetAppZoomIfNeeded()
         }
-        restoreFrontWindow()
-        let mainID = physicalMainDisplayID
-        try await startCaptureForDisplay(displayID: mainID, isVirtual: false)
+        if targetDisplayID == 0 {
+            restoreFrontWindow()
+        }
+        let chosenID = targetDisplayID != 0 ? targetDisplayID : physicalMainDisplayID
+        try await startCaptureForDisplay(displayID: chosenID, isVirtual: false)
     }
 
     func snapshotAllWindowsBeforePortrait() {
@@ -3070,6 +3112,12 @@ final class InputInjector: @unchecked Sendable {
                     await controller.applyVideoPrefs(displayID: did)
                     await controller.listDisplays()
                 }
+            }
+        case "ai_switch_display":
+            let idx = (dict["index"] as? NSNumber)?.intValue ?? 0
+            let dir = (dict["direction"] as? String) ?? ""
+            controller.enqueueStreamOp {
+                await controller.switchDisplayByCommand(index: idx, direction: dir)
             }
         case "list_resolutions":
             controller.listDisplayResolutions()
@@ -4432,8 +4480,16 @@ struct CaptureHelperMain {
         signal(SIGINT, SIG_IGN)
 
         let startInPortrait = CommandLine.arguments.contains("--portrait")
+        let isAuxStream = CommandLine.arguments.contains("--aux")
+        var requestedDisplayID: CGDirectDisplayID = 0
+        if let idx = CommandLine.arguments.firstIndex(of: "--display-id"), idx + 1 < CommandLine.arguments.count,
+           let parsed = UInt32(CommandLine.arguments[idx + 1]) {
+            requestedDisplayID = CGDirectDisplayID(parsed)
+        }
         H264Encoder.useHEVC = CommandLine.arguments.contains("--hevc")
-        InputInjector.cleanupOldStagingFiles()
+        if !isAuxStream {
+            InputInjector.cleanupOldStagingFiles()
+        }
 
         // Keep display awake for the entire active remote session; exits automatically when capture-helper ends
         let keepAwake = Process()
@@ -4467,8 +4523,10 @@ struct CaptureHelperMain {
         let controller = CaptureController(encoder: encoder, injector: injector)
 
         let gracefulExit: @Sendable (String) -> Void = { reason in
-            logErr("Graceful shutdown triggered (\(reason)) -> restoring privacy screen, resolution & windows")
-            controller.cleanupAndRestoreSync()
+            logErr("Graceful shutdown triggered (\(reason)) -> aux=\(isAuxStream)")
+            if !isAuxStream {
+                controller.cleanupAndRestoreSync()
+            }
             exit(0)
         }
         onStdoutBroken = {
@@ -4483,21 +4541,25 @@ struct CaptureHelperMain {
             sigSources.append(src)
         }
 
-        let monitor = TripleEscMonitor {
-            controller.emergencyLocalTakeover()
+        if !isAuxStream {
+            let monitor = TripleEscMonitor {
+                controller.emergencyLocalTakeover()
+            }
+            Self.escMonitor = monitor
+            monitor.start()
+            InputInjector.startAutoClipboardSync()
         }
-        Self.escMonitor = monitor
-        monitor.start()
-        InputInjector.startAutoClipboardSync()
 
         do {
             // Complete initial stream startup BEFORE starting lockMonitorTimer to prevent startup SCStream race
-            if startInPortrait {
+            if startInPortrait && !isAuxStream {
                 await controller.switchDisplayMode(mode: "portrait")
             } else {
-                try await controller.startMainDisplay()
+                try await controller.startMainDisplay(targetDisplayID: requestedDisplayID)
             }
-            controller.startLockMonitor()
+            if !isAuxStream {
+                controller.startLockMonitor()
+            }
 
             let inputQueue = DispatchQueue(label: "myremote.stdin.input", qos: .userInteractive)
             let moveCoalesceLock = NSLock()
