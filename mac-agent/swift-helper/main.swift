@@ -1279,6 +1279,29 @@ final class CaptureController: @unchecked Sendable {
         logErr("Activated app: \(app.localizedName ?? "") (pid=\(pid))")
     }
 
+    func activateAppByName(_ name: String) {
+        let target = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !target.isEmpty else { return }
+        if let app = NSWorkspace.shared.runningApplications.first(where: { a in
+            guard a.activationPolicy == .regular else { return false }
+            let loc = (a.localizedName ?? "").lowercased()
+            let bundleFile = a.bundleURL?.deletingPathExtension().lastPathComponent.lowercased() ?? ""
+            return loc == target || bundleFile == target || loc.contains(target) || bundleFile.contains(target)
+        }) {
+            activateApp(pid: app.processIdentifier)
+            return
+        }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        p.arguments = ["-a", name]
+        try? p.run()
+        if isSlice {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+                self?.fitFrontWindowToSlice()
+            }
+        }
+    }
+
     func runQuickAction(_ action: String) {
         switch action {
         case "finder":
@@ -1465,6 +1488,88 @@ final class CaptureController: @unchecked Sendable {
             ]
         }
         writeControlJSON(["type": "display_list", "displays": items])
+    }
+
+    func captureAISnapshot(reqID: String) async {
+        guard !isProcessShuttingDown() else { return }
+        let targetID = currentDisplayID
+        let frontAppName = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
+        let runningNames: [String] = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && !($0.localizedName ?? "").isEmpty }
+            .compactMap { $0.localizedName }
+            .prefix(20)
+            .map { $0 }
+
+        var capturedImage: CGImage? = nil
+        var logicalW = Int(CGDisplayBounds(targetID).width)
+        var logicalH = Int(CGDisplayBounds(targetID).height)
+        let activeSliceRect = isSlice ? injector.currentSliceRect() : nil
+        var didCropSlice = false
+
+        if #available(macOS 14.0, *),
+           let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+           let display = content.displays.first(where: { $0.displayID == targetID }) ?? content.displays.first {
+            let b = CGDisplayBounds(display.displayID)
+            logicalW = max(1, Int(b.width))
+            logicalH = max(1, Int(b.height))
+            let filter = SCContentFilter(display: display, excludingWindows: [])
+            let cfg = SCStreamConfiguration()
+            if let sr = activeSliceRect, sr.width >= 200, sr.height >= 200 {
+                // In portrait slice mode, capture ONLY the exact slice visible on iPhone!
+                // Eliminates background windows (e.g. System Settings on the right 2/3) and gives VLM 3x sharper target UI.
+                let outW = min(960, max(540, Int((sr.width * 2.0).rounded()))) & ~1
+                let outH = max(360, Int((Double(outW) * Double(sr.height) / Double(sr.width)).rounded())) & ~1
+                cfg.sourceRect = sr
+                cfg.width = outW
+                cfg.height = outH
+                logicalW = max(1, Int(sr.width))
+                logicalH = max(1, Int(sr.height))
+                didCropSlice = true
+            } else {
+                let maxW = 1280
+                let outW = min(maxW, max(640, logicalW)) & ~1
+                let outH = max(360, Int((Double(outW) * Double(logicalH) / Double(logicalW)).rounded())) & ~1
+                cfg.width = outW
+                cfg.height = outH
+            }
+            cfg.showsCursor = true
+            cfg.pixelFormat = kCVPixelFormatType_32BGRA
+            capturedImage = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+        }
+
+        guard let cgImg = capturedImage else {
+            writeControlJSON([
+                "type": "ai_snapshot_resp",
+                "req_id": reqID,
+                "error": "capture_failed"
+            ])
+            return
+        }
+
+        let rep = NSBitmapImageRep(cgImage: cgImg)
+        guard let jpegData = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.78]) else {
+            writeControlJSON([
+                "type": "ai_snapshot_resp",
+                "req_id": reqID,
+                "error": "jpeg_encode_failed"
+            ])
+            return
+        }
+
+        writeControlJSON([
+            "type": "ai_snapshot_resp",
+            "req_id": reqID,
+            "image_b64": jpegData.base64EncodedString(),
+            "width": cgImg.width,
+            "height": cgImg.height,
+            "logical_width": logicalW,
+            "logical_height": logicalH,
+            "front_app": frontAppName,
+            "running_apps": runningNames,
+            "is_portrait_slice": isSlice,
+            "cropped": didCropSlice,
+            "locked": Self.isScreenLocked()
+        ])
     }
 
     func listDisplayResolutions() {
@@ -2769,7 +2874,14 @@ final class InputInjector: @unchecked Sendable {
         logErr("InputInjector target display=\(id) bounds=\(freshBounds) croppedX=\(croppedOriginX) croppedW=\(croppedWidth ?? freshBounds.size.width) croppedH=\(croppedHeight ?? freshBounds.size.height)")
     }
 
-    private func pointFor(x: Double, y: Double) -> CGPoint {
+    func currentSliceRect() -> CGRect? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let cw = croppedWidth, let ch = croppedHeight, cw > 0, ch > 0 else { return nil }
+        return CGRect(x: croppedOriginX, y: 0, width: cw, height: ch)
+    }
+
+    private func pointFor(x: Double, y: Double, fullScreen: Bool = false) -> CGPoint {
         let now = CFAbsoluteTimeGetCurrent()
         lock.lock()
         let needRefresh = (now - displayBoundsCachedAt) > 2.0
@@ -2789,6 +2901,11 @@ final class InputInjector: @unchecked Sendable {
                 b = fresh
             }
             lock.unlock()
+        }
+        if fullScreen {
+            let px = b.origin.x + max(0, min(1, x)) * b.size.width
+            let py = b.origin.y + max(0, min(1, y)) * b.size.height
+            return CGPoint(x: px, y: py)
         }
         let finalH = croppedHeight ?? b.size.height
         let finalW = croppedWidth ?? b.size.width
@@ -3324,123 +3441,7 @@ final class InputInjector: @unchecked Sendable {
         case "text":
             if let text = dict["text"] as? String, !text.isEmpty {
                 let backspaces = (dict["backspaces"] as? NSNumber)?.intValue ?? 0
-                if backspaces > 0 {
-                    let privateSrc = CGEventSource(stateID: .privateState)
-                    let count = min(backspaces, 128)
-                    for _ in 0..<count {
-                        if let down = CGEvent(keyboardEventSource: privateSrc, virtualKey: 0x33, keyDown: true),
-                           let up = CGEvent(keyboardEventSource: privateSrc, virtualKey: 0x33, keyDown: false) {
-                            down.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
-                            up.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
-                            down.flags = []
-                            up.flags = []
-                            down.post(tap: .cghidEventTap)
-                            up.post(tap: .cghidEventTap)
-                            usleep(4_000)
-                        }
-                    }
-                    usleep(12_000)
-                }
-                // Fast-path for multi-character CJK phrases: clipboard + Cmd+V via .privateState source, preserving & restoring user's prior text clipboard!
-                let hasNonASCII = text.unicodeScalars.contains { $0.value > 127 }
-                if text.count >= 2 && hasNonASCII {
-                    // Pace consecutive CJK pastes so target apps finish reading the prior pasteboard before it's overwritten
-                    let nowMono = CFAbsoluteTimeGetCurrent()
-                    let elapsed = nowMono - lastCJKPasteTime
-                    if elapsed < 0.06 {
-                        usleep(UInt32((0.06 - elapsed) * 1_000_000))
-                    }
-
-                    var injectedChangeCount = 0
-                    Self.performLocalClipboardWrite {
-                        let pb = NSPasteboard.general
-                        Self.clipboardLock.lock()
-                        let alreadyWaitingRestore = (Self.pendingClipboardRestoreWork != nil)
-                        Self.pendingClipboardRestoreWork?.cancel()
-                        Self.pendingClipboardRestoreWork = nil
-                        Self.clipboardLock.unlock()
-
-                        if !alreadyWaitingRestore {
-                            let savedString = pb.string(forType: .string)
-                            let hadOnlyPlainText = (savedString != nil && (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?.isEmpty ?? true))
-                            Self.clipboardLock.lock()
-                            Self.pendingSavedClipboardText = hadOnlyPlainText ? savedString : nil
-                            Self.clipboardLock.unlock()
-                        }
-
-                        pb.clearContents()
-                        pb.setString(text, forType: .string)
-                        injectedChangeCount = pb.changeCount
-                    }
-
-                    let privateSrc = CGEventSource(stateID: .privateState)
-                    if let down = CGEvent(keyboardEventSource: privateSrc, virtualKey: 0x09, keyDown: true),
-                       let up = CGEvent(keyboardEventSource: privateSrc, virtualKey: 0x09, keyDown: false) {
-                        down.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
-                        up.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
-                        down.flags = .maskCommand
-                        up.flags = .maskCommand
-                        down.post(tap: .cghidEventTap)
-                        usleep(12_000)
-                        up.post(tap: .cghidEventTap)
-                    }
-                    lastCJKPasteTime = CFAbsoluteTimeGetCurrent()
-
-                    let expectedCount = injectedChangeCount
-                    let restoreWork = DispatchWorkItem {
-                        guard !isProcessShuttingDown() else { return }
-                        Self.clipboardLock.lock()
-                        let prevText = Self.pendingSavedClipboardText
-                        Self.pendingSavedClipboardText = nil
-                        Self.pendingClipboardRestoreWork = nil
-                        Self.clipboardLock.unlock()
-                        guard let prev = prevText else { return }
-                        Self.performLocalClipboardWrite {
-                            let pb2 = NSPasteboard.general
-                            if pb2.changeCount == expectedCount {
-                                pb2.clearContents()
-                                pb2.setString(prev, forType: .string)
-                            }
-                        }
-                    }
-                    Self.clipboardLock.lock()
-                    if Self.pendingSavedClipboardText != nil {
-                        Self.pendingClipboardRestoreWork = restoreWork
-                        Self.clipboardLock.unlock()
-                        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.28, execute: restoreWork)
-                    } else {
-                        Self.clipboardLock.unlock()
-                    }
-                } else {
-                    // Single characters, punctuation & ASCII strings: inject via .privateState Unicode CGEvent in <=16 UTF-16 chunks (avoids macOS 20-code-unit truncation!)
-                    let privateSrc = CGEventSource(stateID: .privateState)
-                    let utf16 = Array(text.utf16)
-                    var idx = 0
-                    while idx < utf16.count {
-                        var end = min(idx + 16, utf16.count)
-                        // Avoid splitting a UTF-16 surrogate pair at chunk end
-                        if end < utf16.count && end > idx + 1 {
-                            let tail = utf16[end - 1]
-                            if tail >= 0xD800 && tail <= 0xDBFF {
-                                end -= 1
-                            }
-                        }
-                        var slice = Array(utf16[idx..<end])
-                        if let down = CGEvent(keyboardEventSource: privateSrc, virtualKey: 0, keyDown: true),
-                           let up = CGEvent(keyboardEventSource: privateSrc, virtualKey: 0, keyDown: false) {
-                            down.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
-                            up.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
-                            down.flags = []
-                            up.flags = []
-                            down.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
-                            up.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
-                            down.post(tap: .cghidEventTap)
-                            up.post(tap: .cghidEventTap)
-                        }
-                        idx = end
-                        if idx < utf16.count { usleep(4_000) }
-                    }
-                }
+                injectTextString(text, backspaces: backspaces)
             }
         case "slice_pan":
             if let dx = (dict["dx"] as? NSNumber)?.doubleValue {
@@ -3448,8 +3449,348 @@ final class InputInjector: @unchecked Sendable {
             }
         case "slice_reset":
             controller.resetSlicePan()
+        case "ai_snapshot":
+            let reqID = (dict["req_id"] as? String) ?? ""
+            Task { await controller.captureAISnapshot(reqID: reqID) }
+        case "ai_fit_window":
+            controller.autoFitFrontWindowIfNeeded(force: true)
+        case "ai_activate_app":
+            if let appName = dict["app"] as? String, !appName.isEmpty {
+                DispatchQueue.main.async {
+                    controller.activateAppByName(appName)
+                }
+            }
+        case "ai_click":
+            guard let x = (dict["x"] as? NSNumber)?.doubleValue,
+                  let y = (dict["y"] as? NSNumber)?.doubleValue else { return }
+            let fullScreen = (dict["full_screen"] as? Bool) ?? true
+            let btnIdx = (dict["button"] as? NSNumber)?.intValue ?? 0
+            let clicks = max(1, min(3, (dict["clicks"] as? NSNumber)?.intValue ?? 1))
+            let pt = pointFor(x: x, y: y, fullScreen: fullScreen)
+            Self.aiInputQueue.async {
+                guard !isProcessShuttingDown() else { return }
+                Self.postAIClick(at: pt, btnIdx: btnIdx, clicks: clicks)
+            }
+        case "ai_type":
+            let text = (dict["text"] as? String) ?? ""
+            let enter = (dict["enter"] as? Bool) ?? false
+            let fullScreen = (dict["full_screen"] as? Bool) ?? true
+            let hasXY = (dict["x"] as? NSNumber) != nil && (dict["y"] as? NSNumber) != nil
+            let clickPt: CGPoint? = hasXY ? pointFor(
+                x: (dict["x"] as? NSNumber)!.doubleValue,
+                y: (dict["y"] as? NSNumber)!.doubleValue,
+                fullScreen: fullScreen
+            ) : nil
+            Self.aiInputQueue.async {
+                guard !isProcessShuttingDown() else { return }
+                if let pt = clickPt {
+                    Self.postAIClick(at: pt, btnIdx: 0, clicks: 1)
+                    usleep(220_000)
+                }
+                if !text.isEmpty {
+                    self.injectTextString(text, backspaces: 0)
+                }
+                if enter {
+                    // Wait slightly longer after CJK Cmd+V paste so Chrome/WeChat commits clipboard content before Return.
+                    usleep(text.isEmpty ? 40_000 : 240_000)
+                    Self.postPrivateHotkey(keys: ["enter"])
+                }
+            }
+        case "ai_drag":
+            guard let x1 = (dict["x1"] as? NSNumber)?.doubleValue,
+                  let y1 = (dict["y1"] as? NSNumber)?.doubleValue,
+                  let x2 = (dict["x2"] as? NSNumber)?.doubleValue,
+                  let y2 = (dict["y2"] as? NSNumber)?.doubleValue else { return }
+            let fullScreen = (dict["full_screen"] as? Bool) ?? true
+            let p1 = pointFor(x: x1, y: y1, fullScreen: fullScreen)
+            let p2 = pointFor(x: x2, y: y2, fullScreen: fullScreen)
+            Self.aiInputQueue.async {
+                guard !isProcessShuttingDown() else { return }
+                Self.releaseAllModifiers()
+                let src = CGEventSource(stateID: .privateState)
+                if let mv = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: p1, mouseButton: .left) {
+                    mv.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
+                    mv.post(tap: .cghidEventTap)
+                }
+                usleep(20_000)
+                if let down = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: p1, mouseButton: .left) {
+                    down.setIntegerValueField(.mouseEventClickState, value: 1)
+                    down.setDoubleValueField(.mouseEventPressure, value: 1.0)
+                    down.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
+                    down.post(tap: .cghidEventTap)
+                }
+                let steps = 12
+                for i in 1...steps {
+                    let t = CGFloat(i) / CGFloat(steps)
+                    let cur = CGPoint(x: p1.x + (p2.x - p1.x) * t, y: p1.y + (p2.y - p1.y) * t)
+                    if let drag = CGEvent(mouseEventSource: src, mouseType: .leftMouseDragged, mouseCursorPosition: cur, mouseButton: .left) {
+                        drag.setDoubleValueField(.mouseEventPressure, value: 1.0)
+                        drag.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
+                        drag.post(tap: .cghidEventTap)
+                    }
+                    usleep(16_000)
+                }
+                if let up = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: p2, mouseButton: .left) {
+                    up.setIntegerValueField(.mouseEventClickState, value: 1)
+                    up.setDoubleValueField(.mouseEventPressure, value: 0.0)
+                    up.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
+                    up.post(tap: .cghidEventTap)
+                }
+            }
+        case "ai_scroll":
+            let dx = Int32(clamping: (dict["dx"] as? NSNumber)?.int64Value ?? 0)
+            let dy = Int32(clamping: (dict["dy"] as? NSNumber)?.int64Value ?? -360)
+            let hasXY = (dict["x"] as? NSNumber) != nil && (dict["y"] as? NSNumber) != nil
+            let fullScreen = (dict["full_screen"] as? Bool) ?? true
+            let pt: CGPoint? = hasXY ? pointFor(
+                x: (dict["x"] as? NSNumber)!.doubleValue,
+                y: (dict["y"] as? NSNumber)!.doubleValue,
+                fullScreen: fullScreen
+            ) : nil
+            Self.aiInputQueue.async {
+                guard !isProcessShuttingDown() else { return }
+                let src = CGEventSource(stateID: .privateState)
+                if let pt = pt, let mv = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) {
+                    mv.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
+                    mv.post(tap: .cghidEventTap)
+                    usleep(15_000)
+                }
+                let chunks = 6
+                let stepX = dx / Int32(chunks)
+                let stepY = dy / Int32(chunks)
+                for _ in 0..<chunks {
+                    if let ev = CGEvent(scrollWheelEvent2Source: src, units: .pixel, wheelCount: 2, wheel1: stepY, wheel2: stepX, wheel3: 0) {
+                        ev.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+                        ev.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
+                        ev.post(tap: .cghidEventTap)
+                    }
+                    usleep(14_000)
+                }
+            }
+        case "ai_hotkey":
+            guard let keys = dict["keys"] as? [String], !keys.isEmpty else { return }
+            Self.aiInputQueue.async {
+                guard !isProcessShuttingDown() else { return }
+                Self.postPrivateHotkey(keys: keys)
+            }
         default:
             break
+        }
+    }
+
+    private static let aiInputQueue = DispatchQueue(label: "myremote.ai.input", qos: .userInteractive)
+
+    private static func postAIClick(at pt: CGPoint, btnIdx: Int, clicks: Int) {
+        Self.releaseAllModifiers()
+        let src = CGEventSource(stateID: .privateState)
+        if let mv = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) {
+            mv.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
+            mv.post(tap: .cghidEventTap)
+        }
+        usleep(20_000)
+        let downType: CGEventType = (btnIdx == 2) ? .rightMouseDown : .leftMouseDown
+        let upType: CGEventType = (btnIdx == 2) ? .rightMouseUp : .leftMouseUp
+        let btn: CGMouseButton = (btnIdx == 2) ? .right : .left
+        for c in 1...clicks {
+            if let down = CGEvent(mouseEventSource: src, mouseType: downType, mouseCursorPosition: pt, mouseButton: btn) {
+                down.setIntegerValueField(.mouseEventClickState, value: Int64(c))
+                down.setDoubleValueField(.mouseEventPressure, value: 1.0)
+                down.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
+                down.post(tap: .cghidEventTap)
+            }
+            usleep(28_000)
+            if let up = CGEvent(mouseEventSource: src, mouseType: upType, mouseCursorPosition: pt, mouseButton: btn) {
+                up.setIntegerValueField(.mouseEventClickState, value: Int64(c))
+                up.setDoubleValueField(.mouseEventPressure, value: 0.0)
+                up.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
+                up.post(tap: .cghidEventTap)
+            }
+            if c < clicks { usleep(45_000) }
+        }
+    }
+
+    private func injectTextString(_ text: String, backspaces: Int) {
+        if backspaces > 0 {
+            let privateSrc = CGEventSource(stateID: .privateState)
+            let count = min(backspaces, 128)
+            for _ in 0..<count {
+                if let down = CGEvent(keyboardEventSource: privateSrc, virtualKey: 0x33, keyDown: true),
+                   let up = CGEvent(keyboardEventSource: privateSrc, virtualKey: 0x33, keyDown: false) {
+                    down.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
+                    up.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
+                    down.flags = []
+                    up.flags = []
+                    down.post(tap: .cghidEventTap)
+                    up.post(tap: .cghidEventTap)
+                    usleep(4_000)
+                }
+            }
+            usleep(12_000)
+        }
+        // Fast-path for multi-character CJK phrases: clipboard + Cmd+V via .privateState source, preserving & restoring user's prior text clipboard!
+        let hasNonASCII = text.unicodeScalars.contains { $0.value > 127 }
+        if text.count >= 2 && hasNonASCII {
+            let nowMono = CFAbsoluteTimeGetCurrent()
+            let elapsed = nowMono - lastCJKPasteTime
+            if elapsed < 0.06 {
+                usleep(UInt32((0.06 - elapsed) * 1_000_000))
+            }
+
+            var injectedChangeCount = 0
+            Self.performLocalClipboardWrite {
+                let pb = NSPasteboard.general
+                Self.clipboardLock.lock()
+                let alreadyWaitingRestore = (Self.pendingClipboardRestoreWork != nil)
+                Self.pendingClipboardRestoreWork?.cancel()
+                Self.pendingClipboardRestoreWork = nil
+                Self.clipboardLock.unlock()
+
+                if !alreadyWaitingRestore {
+                    let savedString = pb.string(forType: .string)
+                    let hadOnlyPlainText = (savedString != nil && (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?.isEmpty ?? true))
+                    Self.clipboardLock.lock()
+                    Self.pendingSavedClipboardText = hadOnlyPlainText ? savedString : nil
+                    Self.clipboardLock.unlock()
+                }
+
+                pb.clearContents()
+                pb.setString(text, forType: .string)
+                injectedChangeCount = pb.changeCount
+            }
+
+            let privateSrc = CGEventSource(stateID: .privateState)
+            if let down = CGEvent(keyboardEventSource: privateSrc, virtualKey: 0x09, keyDown: true),
+               let up = CGEvent(keyboardEventSource: privateSrc, virtualKey: 0x09, keyDown: false) {
+                down.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
+                up.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
+                down.flags = .maskCommand
+                up.flags = .maskCommand
+                down.post(tap: .cghidEventTap)
+                usleep(12_000)
+                up.post(tap: .cghidEventTap)
+            }
+            lastCJKPasteTime = CFAbsoluteTimeGetCurrent()
+
+            let expectedCount = injectedChangeCount
+            let restoreWork = DispatchWorkItem {
+                guard !isProcessShuttingDown() else { return }
+                Self.clipboardLock.lock()
+                let prevText = Self.pendingSavedClipboardText
+                Self.pendingSavedClipboardText = nil
+                Self.pendingClipboardRestoreWork = nil
+                Self.clipboardLock.unlock()
+                guard let prev = prevText else { return }
+                Self.performLocalClipboardWrite {
+                    let pb2 = NSPasteboard.general
+                    if pb2.changeCount == expectedCount {
+                        pb2.clearContents()
+                        pb2.setString(prev, forType: .string)
+                    }
+                }
+            }
+            Self.clipboardLock.lock()
+            if Self.pendingSavedClipboardText != nil {
+                Self.pendingClipboardRestoreWork = restoreWork
+                Self.clipboardLock.unlock()
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.28, execute: restoreWork)
+            } else {
+                Self.clipboardLock.unlock()
+            }
+        } else {
+            // Single characters, punctuation & ASCII strings: inject via .privateState Unicode CGEvent in <=16 UTF-16 chunks
+            let privateSrc = CGEventSource(stateID: .privateState)
+            let utf16 = Array(text.utf16)
+            var idx = 0
+            while idx < utf16.count {
+                var end = min(idx + 16, utf16.count)
+                if end < utf16.count && end > idx + 1 {
+                    let tail = utf16[end - 1]
+                    if tail >= 0xD800 && tail <= 0xDBFF {
+                        end -= 1
+                    }
+                }
+                var slice = Array(utf16[idx..<end])
+                if let down = CGEvent(keyboardEventSource: privateSrc, virtualKey: 0, keyDown: true),
+                   let up = CGEvent(keyboardEventSource: privateSrc, virtualKey: 0, keyDown: false) {
+                    down.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
+                    up.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
+                    down.flags = []
+                    up.flags = []
+                    down.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
+                    up.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
+                    down.post(tap: .cghidEventTap)
+                    up.post(tap: .cghidEventTap)
+                }
+                idx = end
+                if idx < utf16.count { usleep(4_000) }
+            }
+        }
+    }
+
+    private static func mapAIKeyName(_ raw: String) -> CGKeyCode? {
+        let k = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch k {
+        case "enter", "return": return 0x24
+        case "tab": return 0x30
+        case "space", " ": return 0x31
+        case "backspace", "delete": return 0x33
+        case "forwarddelete", "del": return 0x75
+        case "esc", "escape": return 0x35
+        case "left", "arrowleft": return 0x7B
+        case "right", "arrowright": return 0x7C
+        case "down", "arrowdown": return 0x7D
+        case "up", "arrowup": return 0x7E
+        case "home": return 0x73
+        case "end": return 0x77
+        case "pageup": return 0x74
+        case "pagedown": return 0x79
+        case "f1": return 0x7A; case "f2": return 0x78; case "f3": return 0x63; case "f4": return 0x76
+        case "f5": return 0x60; case "f6": return 0x61; case "f7": return 0x62; case "f8": return 0x64
+        case "f9": return 0x65; case "f10": return 0x6D; case "f11": return 0x67; case "f12": return 0x6F
+        case "a": return 0x00; case "s": return 0x01; case "d": return 0x02; case "f": return 0x03
+        case "h": return 0x04; case "g": return 0x05; case "z": return 0x06; case "x": return 0x07
+        case "c": return 0x08; case "v": return 0x09; case "b": return 0x0B; case "q": return 0x0C
+        case "w": return 0x0D; case "e": return 0x0E; case "r": return 0x0F; case "y": return 0x10
+        case "t": return 0x11; case "1": return 0x12; case "2": return 0x13; case "3": return 0x14
+        case "4": return 0x15; case "6": return 0x16; case "5": return 0x17; case "=": return 0x18
+        case "9": return 0x19; case "7": return 0x1A; case "-": return 0x1B; case "8": return 0x1C
+        case "0": return 0x1D; case "]": return 0x1E; case "o": return 0x1F; case "u": return 0x20
+        case "[": return 0x21; case "i": return 0x22; case "p": return 0x23; case "l": return 0x25
+        case "j": return 0x26; case "'": return 0x27; case "k": return 0x28; case ";": return 0x29
+        case "\\": return 0x2A; case ",": return 0x2B; case "/": return 0x2C; case "n": return 0x2D
+        case "m": return 0x2E; case ".": return 0x2F; case "`": return 0x32
+        default:
+            return jsCodeToMacKeyCode[raw]
+        }
+    }
+
+    private static func postPrivateHotkey(keys: [String]) {
+        var flags: CGEventFlags = []
+        var mainKey: CGKeyCode? = nil
+        for raw in keys {
+            let k = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            switch k {
+            case "cmd", "command", "meta", "super": flags.insert(.maskCommand)
+            case "ctrl", "control": flags.insert(.maskControl)
+            case "alt", "option", "opt": flags.insert(.maskAlternate)
+            case "shift": flags.insert(.maskShift)
+            default:
+                if let vk = mapAIKeyName(raw) {
+                    mainKey = vk
+                }
+            }
+        }
+        guard let vk = mainKey else { return }
+        let src = CGEventSource(stateID: .privateState)
+        if let down = CGEvent(keyboardEventSource: src, virtualKey: vk, keyDown: true),
+           let up = CGEvent(keyboardEventSource: src, virtualKey: vk, keyDown: false) {
+            down.flags = flags
+            up.flags = []
+            down.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
+            up.setIntegerValueField(.eventSourceUserData, value: 0x52454D)
+            down.post(tap: .cghidEventTap)
+            usleep(22_000)
+            up.post(tap: .cghidEventTap)
         }
     }
 

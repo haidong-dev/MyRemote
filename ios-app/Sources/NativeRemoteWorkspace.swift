@@ -2,12 +2,14 @@ import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
 
-/// 100% Pure Native SwiftUI + WebRTC + Metal Remote Mac Workspace.
-/// Zero WKWebView — minimalist pre-connect home + native 4-button remote control dock!
+/// 100% Pure Native SwiftUI + WebRTC + Metal Standalone Voice-Driven Remote Mac App.
 struct NativeRemoteWorkspace: View {
     let baseURL: URL
     @ObservedObject var client: NativeRemoteClient
-    var onOpenServerSettings: () -> Void
+    var isPrivacyLockEnabled: Bool = false
+    var biometryLabel: String = "Face ID"
+    var onOpenSettings: () -> Void
+    var onLock: () -> Void
 
     @State private var keyboardOpen: Bool = false
     @State private var dockCollapsed: Bool = false
@@ -19,6 +21,12 @@ struct NativeRemoteWorkspace: View {
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var shareFileURL: URL? = nil
     @State private var unlockPasswordDraft: String = ""
+    @State private var showVoiceCommandBar: Bool = false
+    @State private var isManualControlMode: Bool = false
+    @State private var voiceCommandDraft: String = ""
+    @State private var showAIDetailSheet: Bool = false
+    @State private var pendingQuickCommand: String? = nil
+    @FocusState private var voiceInputFocused: Bool
 
     private let accent = Color(red: 37/255, green: 99/255, blue: 235/255)
 
@@ -42,13 +50,27 @@ struct NativeRemoteWorkspace: View {
         .onChange(of: baseURL) { newURL in
             client.configure(baseURL: newURL)
         }
+        .onChange(of: client.isConnected) { connected in
+            if connected, let cmd = pendingQuickCommand, !cmd.isEmpty {
+                pendingQuickCommand = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    client.sendAICommand(cmd)
+                }
+            }
+        }
         .onChange(of: client.keyboardRequestedToken) { _ in
-            if client.isSessionActive && !client.isLocalTakeover {
+            if client.isSessionActive && !client.isLocalTakeover && !showVoiceCommandBar && !client.isAIRunningOrPending && isManualControlMode {
                 keyboardOpen = true
             }
         }
         .onChange(of: client.isSessionActive) { active in
             OrientationManager.shared.setAllowRotation(active && !client.isPortraitMode)
+            if !active {
+                showVoiceCommandBar = false
+                voiceInputFocused = false
+                isManualControlMode = false
+                pendingQuickCommand = nil
+            }
         }
         .onChange(of: client.isPortraitMode) { portrait in
             OrientationManager.shared.setAllowRotation(client.isSessionActive && !portrait)
@@ -96,16 +118,55 @@ struct NativeRemoteWorkspace: View {
             .presentationDragIndicator(.visible)
             .preferredColorScheme(.light)
         }
+        .sheet(isPresented: $showAIDetailSheet) {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if !client.aiLastCommand.isEmpty {
+                            Text("指令：\(client.aiLastCommand)")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(.secondary)
+                        }
+                        Text(client.aiResultDetail.isEmpty ? client.aiStatusMessage : client.aiResultDetail)
+                            .font(.system(size: 14.5))
+                            .foregroundColor(.primary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(18)
+                }
+                .background(Color(red: 248/255, green: 250/255, blue: 252/255).ignoresSafeArea())
+                .navigationTitle(client.aiEngine == "antigravity" ? "谷歌反重力执行结果" : "AI 执行结果")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("复制") {
+                            let content = client.aiResultDetail.isEmpty ? client.aiStatusMessage : client.aiResultDetail
+                            UIPasteboard.general.string = content
+                            HapticManager.trigger("success")
+                            client.showToast("已复制到剪贴板")
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { showAIDetailSheet = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .preferredColorScheme(.light)
+        }
         .sheet(isPresented: $showTipsSheet) {
             NavigationStack {
                 VStack(alignment: .leading, spacing: 14) {
-                    heroTip(key: "单指滑", text: "上下左右滚动页面内容")
+                    heroTip(key: "语音指令", text: "点底部主按钮唤起输入法语音，说一句话自动操作 Mac")
+                    heroTip(key: "反重力", text: "文件、代码、脚本与深度任务自动派给本机谷歌反重力执行")
+                    heroTip(key: "手动模式", text: "点右下角低调「手动」入口，随时展开应用、相册与抽屉")
+                    heroTip(key: "单指滑", text: "上下左右滚动页面，碰屏幕随时接管 AI 视觉操作")
                     heroTip(key: "长按", text: "松手弹出右键菜单，按住拖动即划选复制")
                     heroTip(key: "右滑", text: "从屏幕最左边缘向右滑返回")
-                    heroTip(key: "下滑底栏", text: "隐藏底部控制栏，专注全屏")
-                    heroTip(key: "长按设备", text: "在首页长按设备卡片可选择横屏原屏连接")
                     Spacer()
-                    Text("MyRemote · 开源原生远程桌面")
+                    Text("声控远程 · MyRemote 开源项目")
                         .font(.system(size: 12))
                         .foregroundColor(.secondary)
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -137,164 +198,311 @@ struct NativeRemoteWorkspace: View {
         }
     }
 
-    // MARK: - 1. Pre-Connect Minimalist Home
+    // MARK: - 1. Standalone Flagship Home Screen (AI Voice-Driven Remote Mac)
 
     private var remotePreConnectHome: some View {
         ZStack {
-            HubTheme.canvasLight
-                .ignoresSafeArea()
+            LinearGradient(
+                colors: [Color(red: 245/255, green: 247/255, blue: 252/255), Color(red: 235/255, green: 240/255, blue: 249/255)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
 
             Circle()
-                .fill(accent.opacity(0.09))
-                .frame(width: 280, height: 280)
-                .blur(radius: 80)
-                .offset(x: 120, y: -220)
+                .fill(Color(red: 59/255, green: 130/255, blue: 246/255).opacity(0.11))
+                .frame(width: 300, height: 300)
+                .blur(radius: 90)
+                .offset(x: 130, y: -260)
                 .allowsHitTesting(false)
 
             VStack(spacing: 0) {
-                HStack(alignment: .center, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "desktopcomputer")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundColor(.white)
-                            .frame(width: 28, height: 28)
-                            .background(HubTheme.inkPrimary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        Text("MyRemote")
-                            .font(.system(size: 17, weight: .bold))
+                // Clean Standalone Masthead
+                HStack(alignment: .center, spacing: 10) {
+                    HubBrandLogo(size: 32)
+                        .shadow(color: Color(red: 37/255, green: 99/255, blue: 235/255).opacity(0.24), radius: 8, y: 3)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("声控远程")
+                            .font(.system(size: 18, weight: .bold))
                             .foregroundColor(HubTheme.inkPrimary)
-                        HubStatusDot(isOnline: client.signalingConnected)
+                        HStack(spacing: 5) {
+                            HubStatusDot(isOnline: client.signalingConnected, size: 6)
+                            Text(client.signalingConnected ? "云端信令在线" : "正在连接信令…")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(HubTheme.inkSecondary)
+                        }
                     }
 
                     Spacer()
 
-                    Menu {
+                    HStack(spacing: 8) {
                         Button {
                             HapticManager.trigger("light")
-                            client.connectSignaling()
-                        } label: {
-                            Label("刷新在线设备", systemImage: "arrow.clockwise")
-                        }
-                        Button {
                             showTipsSheet = true
                         } label: {
-                            Label("使用技巧", systemImage: "sparkles")
+                            Image(systemName: "questionmark.circle")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundColor(HubTheme.inkSecondary)
+                                .frame(width: 34, height: 34)
+                                .background(Color.white.opacity(0.85), in: Circle())
+                                .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.7))
                         }
+                        .buttonStyle(.plain)
+
+                        if isPrivacyLockEnabled {
+                            Button {
+                                HapticManager.trigger("light")
+                                onLock()
+                            } label: {
+                                Image(systemName: "lock.fill")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundColor(HubTheme.inkSecondary)
+                                    .frame(width: 34, height: 34)
+                                    .background(Color.white.opacity(0.85), in: Circle())
+                                    .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.7))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
                         Button {
-                            onOpenServerSettings()
+                            HapticManager.trigger("light")
+                            onOpenSettings()
                         } label: {
-                            Label("服务器设置", systemImage: "server.rack")
+                            Image(systemName: "gearshape.fill")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundColor(HubTheme.inkSecondary)
+                                .frame(width: 34, height: 34)
+                                .background(Color.white.opacity(0.85), in: Circle())
+                                .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.7))
                         }
-                        Divider()
-                        Button(role: .destructive) {
-                            client.logout()
-                        } label: {
-                            Label("退出远程密码", systemImage: "rectangle.portrait.and.arrow.right")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundColor(HubTheme.inkSecondary)
-                            .frame(width: 36, height: 36)
-                            .contentShape(Rectangle())
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, HubTheme.pagePadding)
-                .frame(height: HubTheme.topBarHeight)
-                .background(HubTheme.surfaceLight.ignoresSafeArea(edges: .top))
-                .overlay(alignment: .bottom) {
-                    HubTopBarDivider()
-                }
+                .padding(.top, 10)
+                .padding(.bottom, 12)
 
                 ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        // Hero (same slogan as desktop home)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("私有远程桌面 · PRIVATE REMOTE DESKTOP")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .tracking(1.2)
-                            .foregroundColor(Color(red: 37/255, green: 99/255, blue: 235/255))
-                            .padding(.bottom, 14)
-                        Text("远在千里，")
-                            .font(.system(size: 42, weight: .heavy))
-                            .tracking(-1)
-                            .foregroundColor(Color(red: 15/255, green: 23/255, blue: 42/255))
-                        Text("如在眼前。")
-                            .font(.system(size: 42, weight: .heavy))
-                            .tracking(-1)
-                            .foregroundStyle(
-                                LinearGradient(
-                                    colors: [Color(red: 37/255, green: 99/255, blue: 235/255), Color(red: 124/255, green: 58/255, blue: 237/255), Color(red: 234/255, green: 88/255, blue: 12/255)],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
+                    VStack(alignment: .leading, spacing: 20) {
+                        // 1. Flagship Obsidian Editorial Hero Card
+                        ZStack(alignment: .topTrailing) {
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 13/255, green: 20/255, blue: 38/255),
+                                    Color(red: 23/255, green: 32/255, blue: 62/255),
+                                    Color(red: 30/255, green: 27/255, blue: 75/255)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
                             )
-                        Text("打开手机，就是你的工位。\n点对点直连，画面、声音、文字与图片，如同坐在那台 Mac 前。")
-                            .font(.system(size: 14.5))
-                            .lineSpacing(5)
-                            .foregroundColor(Color(red: 71/255, green: 85/255, blue: 105/255))
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 16)
-                        HStack(alignment: .top, spacing: 30) {
-                            heroStat(value: "60", unit: "fps", label: "丝滑画面")
-                            heroStat(value: "H.265", unit: nil, label: "硬件编码")
-                            heroStat(value: "P2P", unit: nil, label: "端到端加密")
-                        }
-                        .padding(.top, 22)
-                    }
-                    .padding(.horizontal, 2)
-                    .padding(.top, 14)
-                    .padding(.bottom, 8)
 
-                    // Direct Floating Device Cards (no redundant outer box!)
-                    if client.devices.isEmpty {
-                        VStack(spacing: 8) {
-                            Image(systemName: "laptopcomputer.slash")
-                                .font(.system(size: 26))
-                                .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
-                            Text("暂无在线 Mac 设备")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundColor(Color(red: 100/255, green: 116/255, blue: 139/255))
+                            Circle()
+                                .fill(Color(red: 59/255, green: 130/255, blue: 246/255).opacity(0.32))
+                                .frame(width: 180, height: 180)
+                                .blur(radius: 48)
+                                .offset(x: 40, y: -50)
+
+                            VStack(alignment: .leading, spacing: 14) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "sparkles")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                        .foregroundColor(Color(red: 96/255, green: 165/255, blue: 250/255))
+                                    Text("AI VOICE-DRIVEN REMOTE MAC")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .tracking(1.1)
+                                        .foregroundColor(Color(red: 147/255, green: 197/255, blue: 253/255))
+                                    Spacer()
+                                    Text("P2P 加密")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundColor(Color(red: 167/255, green: 243/255, blue: 208/255))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Color(red: 16/255, green: 185/255, blue: 129/255).opacity(0.18), in: Capsule())
+                                }
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("远在千里，")
+                                        .font(.system(size: 32, weight: .heavy))
+                                        .tracking(-0.6)
+                                        .foregroundColor(.white)
+                                    Text("开口即控。")
+                                        .font(.system(size: 32, weight: .heavy))
+                                        .tracking(-0.6)
+                                        .foregroundStyle(
+                                            LinearGradient(
+                                                colors: [
+                                                    Color(red: 96/255, green: 165/255, blue: 250/255),
+                                                    Color(red: 196/255, green: 181/255, blue: 253/255),
+                                                    Color(red: 251/255, green: 191/255, blue: 36/255)
+                                                ],
+                                                startPoint: .leading,
+                                                endPoint: .trailing
+                                            )
+                                        )
+                                }
+
+                                Text("动口不动手，进入即直达语音指令思考台。自动分流极速直达、谷歌反重力与视觉代理，也随时一键切入手动画面。")
+                                    .font(.system(size: 13))
+                                    .lineSpacing(4)
+                                    .foregroundColor(Color(red: 203/255, green: 213/255, blue: 225/255))
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                HStack(spacing: 8) {
+                                    heroEngineChip(icon: "bolt.fill", title: "极速直达", tint: Color(red: 56/255, green: 189/255, blue: 248/255))
+                                    heroEngineChip(icon: "cpu.fill", title: "谷歌反重力", tint: Color(red: 196/255, green: 181/255, blue: 253/255))
+                                    heroEngineChip(icon: "eye.fill", title: "视觉代理", tint: Color(red: 52/255, green: 211/255, blue: 153/255))
+                                }
+                                .padding(.top, 2)
+                            }
+                            .padding(20)
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 32)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.black.opacity(0.05), lineWidth: 1))
-                        .shadow(color: Color(red: 15/255, green: 23/255, blue: 42/255).opacity(0.06), radius: 20, y: 8)
-                    } else {
-                        VStack(spacing: 12) {
-                            ForEach(client.devices) { dev in
-                                deviceCard(dev)
+                        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                .stroke(Color.white.opacity(0.12), lineWidth: 0.9)
+                        )
+                        .shadow(color: Color(red: 15/255, green: 23/255, blue: 42/255).opacity(0.18), radius: 22, y: 10)
+
+                        // 2. Online Mac Devices Section
+                        VStack(alignment: .leading, spacing: 11) {
+                            HStack(alignment: .center) {
+                                Text("我的电脑")
+                                    .font(.system(size: 15.5, weight: .bold))
+                                    .foregroundColor(HubTheme.inkPrimary)
+
+                                Text(client.devices.isEmpty ? "离线" : "\(client.devices.count) 台在线")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(client.devices.isEmpty ? HubTheme.inkSecondary : Color(red: 4/255, green: 120/255, blue: 87/255))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        (client.devices.isEmpty ? Color.black.opacity(0.06) : Color(red: 16/255, green: 185/255, blue: 129/255).opacity(0.12)),
+                                        in: Capsule()
+                                    )
+
+                                Spacer()
+
+                                Button {
+                                    HapticManager.trigger("light")
+                                    client.connectSignaling()
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "arrow.clockwise")
+                                            .font(.system(size: 11, weight: .semibold))
+                                        Text("刷新")
+                                            .font(.system(size: 12, weight: .semibold))
+                                    }
+                                    .foregroundColor(accent)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 2)
+
+                            if client.devices.isEmpty {
+                                VStack(spacing: 10) {
+                                    Image(systemName: "laptopcomputer.slash")
+                                        .font(.system(size: 28))
+                                        .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
+                                    Text("暂无在线 Mac 设备")
+                                        .font(.system(size: 14.5, weight: .semibold))
+                                        .foregroundColor(HubTheme.inkPrimary)
+                                    Text("请确认 Mac 上的 MyRemoteAgent 正在运行，下拉或点刷新重试")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(HubTheme.inkSecondary)
+                                        .multilineTextAlignment(.center)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 32)
+                                .padding(.horizontal, 20)
+                                .background(Color.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.black.opacity(0.05), lineWidth: 1))
+                                .shadow(color: Color(red: 15/255, green: 23/255, blue: 42/255).opacity(0.05), radius: 16, y: 6)
+                            } else {
+                                VStack(spacing: 12) {
+                                    ForEach(client.devices) { dev in
+                                        deviceCard(dev)
+                                    }
+                                }
                             }
                         }
+
+                        // 3. One-Tap Quick Voice Command Launch (when at least 1 Mac is online & history exists)
+                        if let primaryDev = client.devices.first, !client.aiRecentCommands.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    Text("常用指令 · 一键直达 \(primaryDev.displayName)")
+                                        .font(.system(size: 13.5, weight: .bold))
+                                        .foregroundColor(HubTheme.inkPrimary)
+                                        .lineLimit(1)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 2)
+
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        ForEach(client.aiRecentCommands, id: \.self) { recent in
+                                            Button {
+                                                HapticManager.trigger("medium")
+                                                isManualControlMode = false
+                                                pendingQuickCommand = recent
+                                                client.startSession(device: primaryDev, portrait: true)
+                                            } label: {
+                                                HStack(spacing: 6) {
+                                                    Image(systemName: "mic.fill")
+                                                        .font(.system(size: 11, weight: .bold))
+                                                        .foregroundColor(accent)
+                                                    Text(recent)
+                                                        .font(.system(size: 13, weight: .semibold))
+                                                        .foregroundColor(HubTheme.inkPrimary)
+                                                        .lineLimit(1)
+                                                }
+                                                .padding(.horizontal, 13)
+                                                .padding(.vertical, 9.5)
+                                                .background(Color.white, in: Capsule())
+                                                .overlay(Capsule().stroke(Color.black.opacity(0.06), lineWidth: 0.9))
+                                                .shadow(color: Color(red: 15/255, green: 23/255, blue: 42/255).opacity(0.05), radius: 8, y: 3)
+                                            }
+                                            .buttonStyle(CardPressScaleStyle())
+                                        }
+                                    }
+                                    .padding(.vertical, 2)
+                                }
+                            }
+                        }
+
+                        // Subtle Footer
+                        Text("声控远程 · MyRemote 开源语音直控 Mac · 端到端加密")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(HubTheme.inkMuted)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.top, 10)
+                            .padding(.bottom, 16)
                     }
+                    .padding(.horizontal, HubTheme.pagePadding)
+                    .padding(.top, 6)
+                    .padding(.bottom, 24)
                 }
-                .padding(.horizontal, HubTheme.pagePadding)
-                .padding(.top, 16)
-                .padding(.bottom, 24)
-            }
-            .refreshable {
-                client.connectSignaling()
-            }
+                .refreshable {
+                    client.connectSignaling()
+                }
             }
         }
     }
 
-    private func heroStat(value: String, unit: String?, label: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text(value)
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundColor(Color(red: 15/255, green: 23/255, blue: 42/255))
-                if let unit {
-                    Text(unit)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(Color(red: 100/255, green: 116/255, blue: 139/255))
-                }
-            }
-            Text(label)
-                .font(.system(size: 11.5))
-                .foregroundColor(Color(red: 100/255, green: 116/255, blue: 139/255))
+    private func heroEngineChip(icon: String, title: String, tint: Color) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundColor(tint)
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(.white.opacity(0.92))
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.white.opacity(0.08), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 0.7))
     }
 
     private func heroTip(key: String, text: String) -> some View {
@@ -324,21 +532,22 @@ struct NativeRemoteWorkspace: View {
         let badgeLabel = isHome ? "家里" : "公司"
         return Button {
             HapticManager.trigger("medium")
+            isManualControlMode = false
             client.startSession(device: dev, portrait: true)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: 13) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(themeColor)
-                        .frame(width: 42, height: 42)
+                        .frame(width: 46, height: 46)
                     Image(systemName: iconName)
-                        .font(.system(size: 19, weight: .semibold))
+                        .font(.system(size: 20, weight: .semibold))
                         .foregroundColor(.white)
                 }
-                VStack(alignment: .leading, spacing: 2.5) {
+                VStack(alignment: .leading, spacing: 3.5) {
                     HStack(spacing: 6) {
                         Text(dev.displayName)
-                            .font(.system(size: 15.5, weight: .semibold))
+                            .font(.system(size: 16, weight: .bold))
                             .foregroundColor(Color(red: 15/255, green: 23/255, blue: 42/255))
                             .lineLimit(1)
                         Text(badgeLabel)
@@ -358,29 +567,52 @@ struct NativeRemoteWorkspace: View {
                             .lineLimit(1)
                     }
                 }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
+                Spacer(minLength: 4)
+                HStack(spacing: 4) {
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 10.5, weight: .bold))
+                    Text("指令台")
+                        .font(.system(size: 12, weight: .bold))
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .background(
+                    LinearGradient(
+                        colors: [Color(red: 37/255, green: 99/255, blue: 235/255), Color(red: 79/255, green: 70/255, blue: 229/255)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    in: Capsule()
+                )
             }
             .padding(16)
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.black.opacity(0.05), lineWidth: 1))
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.black.opacity(0.05), lineWidth: 1))
             .shadow(color: Color(red: 15/255, green: 23/255, blue: 42/255).opacity(0.07), radius: 18, y: 8)
         }
         .buttonStyle(CardPressScaleStyle())
         .contextMenu {
             Button {
                 HapticManager.trigger("medium")
+                isManualControlMode = false
                 client.startSession(device: dev, portrait: true)
             } label: {
-                Label("竖屏连接", systemImage: "iphone")
+                Label("进入语音指令台", systemImage: "mic.fill")
             }
             Button {
                 HapticManager.trigger("light")
+                isManualControlMode = true
+                client.startSession(device: dev, portrait: true)
+            } label: {
+                Label("直接打开竖屏手动画面", systemImage: "hand.tap")
+            }
+            Button {
+                HapticManager.trigger("light")
+                isManualControlMode = true
                 client.startSession(device: dev, portrait: false)
             } label: {
-                Label("横屏原屏连接", systemImage: "rectangle.landscape")
+                Label("横屏原屏手动连接", systemImage: "rectangle.landscape")
             }
         }
     }
@@ -416,8 +648,34 @@ struct NativeRemoteWorkspace: View {
                     .ignoresSafeArea(.container, edges: dockCollapsed ? .bottom : [])
                     .ignoresSafeArea(.keyboard, edges: .bottom)
 
-                    // Slim right-edge grabber handle when dock is collapsed (never covers bottom-right send buttons!)
-                    if !keyboardOpen && !client.isLocalTakeover && dockCollapsed {
+                    // Dedicated Voice Command & Thought Console (default mode: hides Mac desktop video, focuses 100% on commands, thinking & step progress!)
+                    if !isManualControlMode && !client.isLocalTakeover {
+                        aiCommandStudioCanvas
+                            .transition(.opacity)
+                    }
+
+                    // Subtle visual click pulse when AI clicks in live Manual Desktop view
+                    if isManualControlMode && (!client.isPortraitMode || client.aiClickCropped), let pt = client.aiClickPoint {
+                        GeometryReader { geo in
+                            ZStack {
+                                Circle()
+                                    .stroke(Color(red: 56/255, green: 189/255, blue: 248/255).opacity(0.45), lineWidth: 1.5)
+                                    .frame(width: 44, height: 44)
+                                Circle()
+                                    .stroke(Color(red: 56/255, green: 189/255, blue: 248/255), lineWidth: 2.5)
+                                    .background(Circle().fill(Color(red: 56/255, green: 189/255, blue: 248/255).opacity(0.24)))
+                                    .frame(width: 28, height: 28)
+                            }
+                            .position(x: geo.size.width * pt.x, y: geo.size.height * pt.y)
+                            .id(client.aiClickToken)
+                            .transition(.scale(scale: 0.45).combined(with: .opacity))
+                        }
+                        .allowsHitTesting(false)
+                        .animation(.easeOut(duration: 0.22), value: client.aiClickToken)
+                    }
+
+                    // Slim right-edge grabber handle when dock is collapsed in Manual Desktop view
+                    if isManualControlMode && !keyboardOpen && !client.isLocalTakeover && dockCollapsed {
                         Button {
                             HapticManager.trigger("light")
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
@@ -532,25 +790,49 @@ struct NativeRemoteWorkspace: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
-                // 2. Single-Row Solid Charcoal Bottom Dock (stays mounted behind rising keyboard so canvas height NEVER jumps!)
-                if !client.isLocalTakeover && !dockCollapsed {
-                    uuBottomFourButtonDock
-                        .padding(.horizontal, 12)
-                        .padding(.top, 8)
-                        .padding(.bottom, 4)
-                        .background(Color(red: 11/255, green: 17/255, blue: 32/255).ignoresSafeArea(edges: .bottom))
-                        .overlay(alignment: .top) {
-                            Rectangle()
-                                .fill(Color(red: 51/255, green: 65/255, blue: 85/255))
-                                .frame(height: 0.8)
+                // Voice-to-Text AI Command Composer (floats cleanly above dock, manual touch remains 100% active)
+                if showVoiceCommandBar && !client.isLocalTakeover {
+                    voiceAICommandBar
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
+                // 2. Command-First Two-Entry Bottom Bar (Default: Prominent Voice Command + Low-Key Manual Entry)
+                //    Switches to full manual dock only when user explicitly taps the subtle "手动" button.
+                if !client.isLocalTakeover && !dockCollapsed && !showVoiceCommandBar {
+                    Group {
+                        if isManualControlMode {
+                            uuBottomFourButtonDock
+                        } else {
+                            commandFirstBottomBar
                         }
-                        .allowsHitTesting(!keyboardOpen)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
+                    .background(Color(red: 11/255, green: 17/255, blue: 32/255).ignoresSafeArea(edges: .bottom))
+                    .overlay(alignment: .top) {
+                        Rectangle()
+                            .fill(Color(red: 51/255, green: 65/255, blue: 85/255).opacity(isManualControlMode ? 1.0 : 0.55))
+                            .frame(height: 0.8)
+                    }
+                    .allowsHitTesting(!keyboardOpen)
                 }
             }
-            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .ignoresSafeArea(.keyboard, edges: showVoiceCommandBar ? [] : .bottom)
 
-            // Sleek Connecting Progress Overlay (fades out smoothly on first frame)
-            if client.videoSize == .zero && !client.isLocalTakeover {
+            // Floating AI Operator Live Status Banner (only shown in live Manual Desktop view; Command Mode has full inline timeline!)
+            if isManualControlMode && client.aiState != "idle" && !client.isLocalTakeover {
+                VStack {
+                    aiOperatorStatusBanner
+                        .padding(.horizontal, 12)
+                        .padding(.top, 6)
+                    Spacer()
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            // Sleek Connecting Progress Overlay (in Manual view waits for first frame; in Command view hides as soon as DataChannel connects!)
+            if ((isManualControlMode && client.videoSize == .zero) || (!isManualControlMode && !client.isConnected)) && !client.isLocalTakeover {
                 connectingOverlay
                     .transition(.opacity)
             }
@@ -567,21 +849,696 @@ struct NativeRemoteWorkspace: View {
             }
         }
         .animation(.easeOut(duration: 0.24), value: client.videoSize == .zero)
+        .animation(.spring(response: 0.28, dampingFraction: 0.85), value: showVoiceCommandBar)
+        .animation(.spring(response: 0.28, dampingFraction: 0.85), value: isManualControlMode)
+        .animation(.spring(response: 0.28, dampingFraction: 0.85), value: client.aiState)
     }
 
-    /// Minimalist 3-button solid charcoal dock: 应用 · 键盘 · 抽屉 (swipe down to collapse)
-    private var uuBottomFourButtonDock: some View {
+    /// Dedicated Command-First Thought & Execution Console (hides raw remote video so user focuses on instructions, thinking & steps)
+    private var aiCommandStudioCanvas: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 10/255, green: 15/255, blue: 28/255),
+                    Color(red: 15/255, green: 23/255, blue: 42/255),
+                    Color(red: 11/255, green: 17/255, blue: 32/255)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                // Clean Top Header (respects Dynamic Island via standard safe area)
+                HStack(spacing: 10) {
+                    Button {
+                        HapticManager.trigger("light")
+                        keyboardOpen = false
+                        voiceInputFocused = false
+                        showVoiceCommandBar = false
+                        client.disconnectSession(returnHome: true)
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(Color(red: 203/255, green: 213/255, blue: 225/255))
+                            .frame(width: 34, height: 34)
+                            .background(Color.white.opacity(0.07), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(client.activeDevice?.displayName ?? "远程 Mac")
+                            .font(.system(size: 15.5, weight: .bold))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(client.isConnected ? Color(red: 52/255, green: 211/255, blue: 153/255) : Color.orange)
+                                .frame(width: 6, height: 6)
+                            Text(
+                                client.isConnected
+                                ? (client.isRelay ? "已就绪 · 中继通道" : "已就绪 · P2P 直连")
+                                : "正在连接 Mac…"
+                            )
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
+                        }
+                    }
+
+                    Spacer()
+
+                    if !client.aiTaskHistory.isEmpty {
+                        Button {
+                            HapticManager.trigger("light")
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                client.aiTaskHistory.removeAll()
+                            }
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
+                                .frame(width: 34, height: 34)
+                                .background(Color.white.opacity(0.06), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 12)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.07))
+                        .frame(height: 0.7)
+                }
+
+                // Main Content: Empty Welcome State OR Live Thought & Step Timeline
+                if client.aiTaskHistory.isEmpty {
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 22) {
+                            Spacer(minLength: 36)
+
+                            // Atmospheric AI Command Emblem
+                            ZStack {
+                                Circle()
+                                    .fill(
+                                        RadialGradient(
+                                            colors: [
+                                                Color(red: 59/255, green: 130/255, blue: 246/255).opacity(0.28),
+                                                Color(red: 124/255, green: 58/255, blue: 237/255).opacity(0.10),
+                                                Color.clear
+                                            ],
+                                            center: .center,
+                                            startRadius: 8,
+                                            endRadius: 68
+                                        )
+                                    )
+                                    .frame(width: 124, height: 124)
+
+                                Circle()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [Color(red: 37/255, green: 99/255, blue: 235/255), Color(red: 109/255, green: 40/255, blue: 217/255)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                    .frame(width: 64, height: 64)
+                                    .shadow(color: Color(red: 59/255, green: 130/255, blue: 246/255).opacity(0.42), radius: 18, y: 6)
+
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 26, weight: .semibold))
+                                    .foregroundColor(.white)
+                            }
+
+                            VStack(spacing: 8) {
+                                Text("说一句话，Mac 自动完成")
+                                    .font(.system(size: 21, weight: .bold))
+                                    .foregroundColor(.white)
+                                Text("无需盯着电脑屏幕手点，这里实时呈现 AI 的思考与每一步操作过程")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
+                                    .multilineTextAlignment(.center)
+                                    .lineSpacing(3)
+                                    .padding(.horizontal, 24)
+                            }
+
+                            // 3-Engine Capability Summary Cards
+                            VStack(spacing: 10) {
+                                aiCapabilityRow(
+                                    icon: "bolt.fill",
+                                    tint: Color(red: 56/255, green: 189/255, blue: 248/255),
+                                    title: "极速直达",
+                                    desc: "打开微信 / 反重力、查天气、搜网页、滚屏刷新，亚秒完成"
+                                )
+                                aiCapabilityRow(
+                                    icon: "cpu.fill",
+                                    tint: Color(red: 167/255, green: 139/255, blue: 250/255),
+                                    title: "谷歌反重力本地智能体",
+                                    desc: "整理文件、改代码、跑命令、查进展、调 Skill，后台深度执行"
+                                )
+                                aiCapabilityRow(
+                                    icon: "eye.fill",
+                                    tint: Color(red: 52/255, green: 211/255, blue: 153/255),
+                                    title: "视觉代理操机",
+                                    desc: "自动看屏定位按钮、填表与交互，高风险操作弹窗等你确认"
+                                )
+                            }
+                            .padding(.horizontal, 18)
+
+                            // One-tap recent commands if available
+                            if !client.aiRecentCommands.isEmpty {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("最近指令 · 点一下直接执行")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
+                                        .padding(.horizontal, 20)
+
+                                    VStack(spacing: 7) {
+                                        ForEach(client.aiRecentCommands.prefix(4), id: \.self) { recent in
+                                            Button {
+                                                client.sendAICommand(recent)
+                                            } label: {
+                                                HStack(spacing: 10) {
+                                                    Image(systemName: "clock.arrow.circlepath")
+                                                        .font(.system(size: 12.5, weight: .semibold))
+                                                        .foregroundColor(Color(red: 96/255, green: 165/255, blue: 250/255))
+                                                    Text(recent)
+                                                        .font(.system(size: 13.5, weight: .medium))
+                                                        .foregroundColor(Color(red: 226/255, green: 232/255, blue: 240/255))
+                                                        .lineLimit(1)
+                                                    Spacer()
+                                                    Image(systemName: "arrow.up.right")
+                                                        .font(.system(size: 11, weight: .semibold))
+                                                        .foregroundColor(Color(red: 100/255, green: 116/255, blue: 139/255))
+                                                }
+                                                .padding(.horizontal, 14)
+                                                .padding(.vertical, 11)
+                                                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08), lineWidth: 0.7))
+                                            }
+                                            .buttonStyle(CardPressScaleStyle())
+                                        }
+                                    }
+                                    .padding(.horizontal, 18)
+                                }
+                            }
+
+                            Spacer(minLength: 24)
+                        }
+                    }
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView(showsIndicators: false) {
+                            LazyVStack(spacing: 14) {
+                                ForEach(client.aiTaskHistory) { task in
+                                    aiTaskCardView(task)
+                                        .id(task.id)
+                                }
+                                Color.clear.frame(height: 12).id("ai_timeline_bottom")
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.top, 14)
+                            .padding(.bottom, 12)
+                        }
+                        .onChange(of: client.aiTaskHistory.count) { _ in
+                            withAnimation(.easeOut(duration: 0.25)) {
+                                proxy.scrollTo("ai_timeline_bottom", anchor: .bottom)
+                            }
+                        }
+                        .onChange(of: client.aiStep) { _ in
+                            withAnimation(.easeOut(duration: 0.22)) {
+                                proxy.scrollTo("ai_timeline_bottom", anchor: .bottom)
+                            }
+                        }
+                        .onChange(of: client.aiState) { _ in
+                            withAnimation(.easeOut(duration: 0.22)) {
+                                proxy.scrollTo("ai_timeline_bottom", anchor: .bottom)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if voiceInputFocused {
+                voiceInputFocused = false
+            }
+        }
+    }
+
+    private func aiCapabilityRow(icon: String, tint: Color, title: String, desc: String) -> some View {
+        HStack(alignment: .top, spacing: 11) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(tint)
+                .frame(width: 28, height: 28)
+                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(.white)
+                Text(desc)
+                    .font(.system(size: 12))
+                    .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.07), lineWidth: 0.7))
+    }
+
+    private func aiEngineBadge(_ engine: String) -> (String, Color) {
+        switch engine {
+        case "antigravity":
+            return ("谷歌反重力", Color(red: 167/255, green: 139/255, blue: 250/255))
+        case "fast":
+            return ("极速直达", Color(red: 56/255, green: 189/255, blue: 248/255))
+        default:
+            return ("视觉代理", Color(red: 52/255, green: 211/255, blue: 153/255))
+        }
+    }
+
+    private func aiTaskCardView(_ task: AIOperatorTaskRecord) -> some View {
+        let (engineLabel, engineColor) = aiEngineBadge(task.engine)
+        let isRunning = (task.state == "running" || task.state == "confirm")
+
+        return VStack(alignment: .leading, spacing: 12) {
+            // 1. User Instruction Header + Engine Badge + Elapsed Timer / Stop Button
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(task.command)
+                        .font(.system(size: 15.5, weight: .bold))
+                        .foregroundColor(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 6) {
+                        Text(engineLabel)
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundColor(engineColor)
+                            .padding(.horizontal, 7.5)
+                            .padding(.vertical, 2.5)
+                            .background(engineColor.opacity(0.15), in: Capsule())
+
+                        if isRunning {
+                            TimelineView(.periodic(from: .now, by: 1.0)) { ctx in
+                                let sec = max(0, Int(ctx.date.timeIntervalSince(task.startedAt)))
+                                Text("执行中 · \(sec)s")
+                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                    .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
+                            }
+                        } else if let fin = task.finishedAt {
+                            let elapsed = max(0.1, fin.timeIntervalSince(task.startedAt))
+                            let durStr = elapsed < 10 ? String(format: "%.1fs", elapsed) : "\(Int(elapsed))s"
+                            Text(task.state == "done" ? "已完成 · \(durStr)" : (task.state == "cancelled" ? "已停止 · \(durStr)" : "异常 · \(durStr)"))
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .foregroundColor(
+                                    task.state == "done"
+                                    ? Color(red: 52/255, green: 211/255, blue: 153/255)
+                                    : (task.state == "error" ? Color(red: 248/255, green: 113/255, blue: 113/255) : Color(red: 148/255, green: 163/255, blue: 184/255))
+                                )
+                        }
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                if task.state == "running" {
+                    Button {
+                        client.cancelAICommand()
+                    } label: {
+                        Text("停止")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5.5)
+                            .background(Color(red: 220/255, green: 38/255, blue: 38/255), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else if task.state == "error" {
+                    Button {
+                        client.sendAICommand(task.command)
+                    } label: {
+                        Text("重试")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5.5)
+                            .background(Color(red: 37/255, green: 99/255, blue: 235/255), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            // 2. Live Vertical Thought & Step Timeline
+            if !task.steps.isEmpty {
+                VStack(alignment: .leading, spacing: 9) {
+                    ForEach(Array(task.steps.enumerated()), id: \.element.id) { idx, item in
+                        HStack(alignment: .top, spacing: 10) {
+                            VStack(spacing: 3) {
+                                Group {
+                                    switch item.state {
+                                    case "running":
+                                        ProgressView()
+                                            .scaleEffect(0.62)
+                                            .tint(engineColor)
+                                            .frame(width: 16, height: 16)
+                                    case "confirm":
+                                        Image(systemName: "exclamationmark.shield.fill")
+                                            .font(.system(size: 13))
+                                            .foregroundColor(Color(red: 251/255, green: 191/255, blue: 36/255))
+                                            .frame(width: 16, height: 16)
+                                    case "error":
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.system(size: 13))
+                                            .foregroundColor(Color(red: 248/255, green: 113/255, blue: 113/255))
+                                            .frame(width: 16, height: 16)
+                                    case "cancelled":
+                                        Image(systemName: "stop.circle.fill")
+                                            .font(.system(size: 13))
+                                            .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
+                                            .frame(width: 16, height: 16)
+                                    default:
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.system(size: 13))
+                                            .foregroundColor(Color(red: 52/255, green: 211/255, blue: 153/255))
+                                            .frame(width: 16, height: 16)
+                                    }
+                                }
+                                if idx < task.steps.count - 1 {
+                                    Rectangle()
+                                        .fill(Color.white.opacity(0.12))
+                                        .frame(width: 1.2)
+                                        .frame(minHeight: 14)
+                                }
+                            }
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.status)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(item.state == "running" ? .white : Color(red: 226/255, green: 232/255, blue: 240/255))
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                if !item.thought.isEmpty {
+                                    Text(item.thought)
+                                        .font(.system(size: 11.8))
+                                        .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
+                                        .lineSpacing(2.5)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+                .padding(11)
+                .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+
+            // 3. Inline High-Risk Confirmation Card (when waiting for user approval)
+            if task.state == "confirm" && !task.confirmID.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.shield.fill")
+                            .foregroundColor(Color(red: 251/255, green: 191/255, blue: 36/255))
+                        Text("高风险操作确认：\(task.riskReason.isEmpty ? task.summary : task.riskReason)")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(Color(red: 254/255, green: 240/255, blue: 138/255))
+                    }
+                    HStack(spacing: 8) {
+                        Button {
+                            client.respondAIConfirm(approved: false)
+                        } label: {
+                            Text("取消")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(Color(red: 51/255, green: 65/255, blue: 85/255), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            client.respondAIConfirm(approved: true)
+                        } label: {
+                            Text("确认执行")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundColor(Color(red: 15/255, green: 23/255, blue: 42/255))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(Color(red: 251/255, green: 191/255, blue: 36/255), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(11)
+                .background(Color(red: 251/255, green: 191/255, blue: 36/255).opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(red: 251/255, green: 191/255, blue: 36/255).opacity(0.45), lineWidth: 0.9))
+            }
+
+            // 4. Final Result / Full Detail Block + Quick Peek Remote Screen
+            if !isRunning && (!task.summary.isEmpty || !task.detail.isEmpty) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !task.detail.isEmpty {
+                        Text(task.detail)
+                            .font(.system(size: 13))
+                            .foregroundColor(Color(red: 226/255, green: 232/255, blue: 240/255))
+                            .lineSpacing(3.5)
+                            .lineLimit(8)
+                            .textSelection(.enabled)
+                    } else if !task.summary.isEmpty {
+                        Text(task.summary)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundColor(task.state == "error" ? Color(red: 252/255, green: 165/255, blue: 165/255) : Color(red: 167/255, green: 243/255, blue: 208/255))
+                    }
+
+                    HStack(spacing: 10) {
+                        if !task.detail.isEmpty {
+                            Button {
+                                UIPasteboard.general.string = task.detail
+                                HapticManager.trigger("success")
+                                client.showToast("已复制结果")
+                            } label: {
+                                Label("复制", systemImage: "doc.on.doc")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundColor(Color(red: 203/255, green: 213/255, blue: 225/255))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color.white.opacity(0.08), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                client.aiResultDetail = task.detail
+                                client.aiLastCommand = task.command
+                                client.aiEngine = task.engine
+                                showAIDetailSheet = true
+                            } label: {
+                                Label("展开全文", systemImage: "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundColor(Color(red: 196/255, green: 181/255, blue: 253/255))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color(red: 124/255, green: 58/255, blue: 237/255).opacity(0.22), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Spacer()
+
+                        Button {
+                            HapticManager.trigger("light")
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                isManualControlMode = true
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text("看电脑画面")
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .bold))
+                            }
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(14)
+        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(
+                    isRunning ? engineColor.opacity(0.45) : Color.white.opacity(0.09),
+                    lineWidth: isRunning ? 1.1 : 0.8
+                )
+        )
+    }
+
+    /// Default Command-First Remote Entry Bar:
+    /// Strictly 2 entries — (1) Prominent Voice/Text Command primary CTA, (2) Subtle low-key Manual entry beside it.
+    private var commandFirstBottomBar: some View {
         HStack(spacing: 10) {
+            // 1. Prominent Primary Entry: Voice / Text AI Command
+            Button {
+                HapticManager.trigger("medium")
+                keyboardOpen = false
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                    showVoiceCommandBar = true
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    voiceInputFocused = true
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.white.opacity(0.18))
+                            .frame(width: 30, height: 30)
+                        if client.aiState == "running" {
+                            ProgressView()
+                                .scaleEffect(0.75)
+                                .tint(.white)
+                        } else {
+                            Image(systemName: "mic.fill")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(.white)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(
+                            client.aiState == "running"
+                            ? (client.aiEngine == "antigravity" ? "谷歌反重力执行中…" : "AI 正在操作 Mac…")
+                            : "语音指令"
+                        )
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+
+                        Text(
+                            client.aiState == "running"
+                            ? "点击可发新指令"
+                            : "说一句话，自动帮你操控电脑"
+                        )
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(Color.white.opacity(0.78))
+                        .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Color.white.opacity(0.9))
+                }
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .background(
+                    LinearGradient(
+                        colors: client.aiEngine == "antigravity" && client.aiState == "running"
+                            ? [Color(red: 109/255, green: 40/255, blue: 217/255), Color(red: 79/255, green: 70/255, blue: 229/255)]
+                            : [Color(red: 37/255, green: 99/255, blue: 235/255), Color(red: 79/255, green: 70/255, blue: 229/255)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color.white.opacity(0.22), lineWidth: 0.9)
+                )
+                .shadow(color: Color(red: 37/255, green: 99/255, blue: 235/255).opacity(0.32), radius: 10, y: 3)
+            }
+            .buttonStyle(CardPressScaleStyle())
+
+            // 2. Low-Key Secondary Entry: Subtle Manual Control toggle
+            Button {
+                HapticManager.trigger("light")
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                    isManualControlMode = true
+                }
+            } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: "hand.tap")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255).opacity(0.72))
+                    Text("手动")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255).opacity(0.68))
+                }
+                .frame(width: 56, height: 50)
+                .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Color.white.opacity(0.075), lineWidth: 0.7)
+                )
+            }
+            .buttonStyle(CardPressScaleStyle())
+        }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 18)
+                .onEnded { val in
+                    if val.translation.height > 26 && abs(val.translation.height) > abs(val.translation.width) {
+                        HapticManager.trigger("light")
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            dockCollapsed = true
+                        }
+                    }
+                }
+        )
+    }
+
+    /// Expanded Manual Control Dock (opened via the subtle "手动" button): 返回指令 · 应用 · 相册 · 抽屉
+    private var uuBottomFourButtonDock: some View {
+        HStack(spacing: 8) {
+            // Return to Command-First mode
+            Button {
+                HapticManager.trigger("light")
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                    isManualControlMode = false
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white)
+                    Text("指令")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 44)
+                .background(
+                    LinearGradient(
+                        colors: [Color(red: 37/255, green: 99/255, blue: 235/255), Color(red: 79/255, green: 70/255, blue: 229/255)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                )
+            }
+            .buttonStyle(CardPressScaleStyle())
+
             dockButton(icon: "square.grid.2x2.fill", title: "应用", tint: Color(red: 56/255, green: 189/255, blue: 248/255)) {
                 HapticManager.trigger("light")
                 client.refreshApps()
                 showAppsSheet = true
             }
+
             PhotosPicker(selection: $selectedPhoto, matching: .images) {
                 Image(systemName: "photo.on.rectangle.angled")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(Color(red: 96/255, green: 165/255, blue: 250/255))
-                    .frame(width: 48, height: 44)
+                    .frame(width: 46, height: 44)
                     .background(Color(red: 30/255, green: 41/255, blue: 59/255), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(red: 51/255, green: 65/255, blue: 85/255), lineWidth: 0.8))
             }
@@ -608,6 +1565,306 @@ struct NativeRemoteWorkspace: View {
                     }
                 }
         )
+    }
+
+    // MARK: - AI Command Composer (uses user's own IME voice-to-text / keyboard directly)
+
+    private func submitVoiceAICommand() {
+        let text = voiceCommandDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            client.showToast("请先输入或用输入法语音转出指令")
+            return
+        }
+        voiceInputFocused = false
+        showVoiceCommandBar = false
+        voiceCommandDraft = ""
+        client.sendAICommand(text)
+    }
+
+    private var voiceAICommandBar: some View {
+        let trimmed = voiceCommandDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundColor(Color(red: 56/255, green: 189/255, blue: 248/255))
+                Text("输入法语音转文字或打字，回车/点「执行」自动操机")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if !trimmed.isEmpty {
+                    Button("清空") {
+                        HapticManager.trigger("light")
+                        voiceCommandDraft = ""
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
+                }
+                Button {
+                    HapticManager.trigger("light")
+                    voiceInputFocused = false
+                    showVoiceCommandBar = false
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
+                }
+            }
+
+            // Recent command chips (shown cleanly only when draft is empty; 1 tap executes immediately!)
+            if trimmed.isEmpty && !client.aiRecentCommands.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(client.aiRecentCommands, id: \.self) { recent in
+                            Button {
+                                voiceCommandDraft = recent
+                                submitVoiceAICommand()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "clock.arrow.circlepath")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundColor(Color(red: 96/255, green: 165/255, blue: 250/255))
+                                    Text(recent)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundColor(Color(red: 226/255, green: 232/255, blue: 240/255))
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5.5)
+                                .background(Color(red: 30/255, green: 41/255, blue: 59/255), in: Capsule())
+                                .overlay(Capsule().stroke(Color(red: 71/255, green: 85/255, blue: 105/255).opacity(0.75), lineWidth: 0.7))
+                            }
+                            .buttonStyle(CardPressScaleStyle())
+                        }
+                    }
+                }
+            }
+
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(
+                    "",
+                    text: $voiceCommandDraft,
+                    prompt: Text("例如：打开微信 / 查一下杭州明天天气…").foregroundColor(Color(red: 100/255, green: 116/255, blue: 139/255)),
+                    axis: .vertical
+                )
+                .lineLimit(1...4)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundColor(.white)
+                .tint(Color(red: 56/255, green: 189/255, blue: 248/255))
+                .focused($voiceInputFocused)
+                .submitLabel(.send)
+                .onSubmit { submitVoiceAICommand() }
+                .onChange(of: voiceCommandDraft) { newVal in
+                    // SwiftUI vertical TextField inserts '\n' on keyboard Send/Return; submit cleanly when user hits Return!
+                    if newVal.hasSuffix("\n") && !newVal.dropLast().contains("\n") {
+                        let cleaned = newVal.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !cleaned.isEmpty {
+                            voiceCommandDraft = cleaned
+                            submitVoiceAICommand()
+                        } else {
+                            voiceCommandDraft = ""
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(Color(red: 30/255, green: 41/255, blue: 59/255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color(red: 71/255, green: 85/255, blue: 105/255), lineWidth: 0.9)
+                )
+
+                Button {
+                    submitVoiceAICommand()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 15, weight: .bold))
+                        Text("执行")
+                            .font(.system(size: 13.5, weight: .bold))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .background(
+                        trimmed.isEmpty
+                        ? AnyShapeStyle(Color(red: 51/255, green: 65/255, blue: 85/255))
+                        : AnyShapeStyle(LinearGradient(
+                            colors: [Color(red: 37/255, green: 99/255, blue: 235/255), Color(red: 79/255, green: 70/255, blue: 229/255)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )),
+                        in: Capsule()
+                    )
+                }
+                .disabled(trimmed.isEmpty)
+                .buttonStyle(CardPressScaleStyle())
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 10)
+        .background(Color(red: 15/255, green: 23/255, blue: 42/255).opacity(0.97))
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Color(red: 56/255, green: 189/255, blue: 248/255).opacity(0.28))
+                .frame(height: 1)
+        }
+    }
+
+    private var aiOperatorStatusBanner: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 9) {
+                switch client.aiState {
+                case "running":
+                    ProgressView()
+                        .scaleEffect(0.78)
+                        .tint(Color(red: 56/255, green: 189/255, blue: 248/255))
+                case "confirm":
+                    Image(systemName: "exclamationmark.shield.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(Color(red: 251/255, green: 191/255, blue: 36/255))
+                case "done":
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(Color(red: 52/255, green: 211/255, blue: 153/255))
+                case "error":
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(Color(red: 248/255, green: 113/255, blue: 113/255))
+                default:
+                    Image(systemName: "hand.raised.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
+                }
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    if client.aiState == "running" {
+                        TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                            let sec = max(0, Int(context.date.timeIntervalSince(client.aiStartedAt ?? context.date)))
+                            let stepTag = client.aiStep > 0 ? "第 \(client.aiStep) 步 · \(sec)s" : "\(sec)s"
+                            let titlePrefix = client.aiEngine == "antigravity"
+                                ? "谷歌反重力执行中 · \(stepTag)（不占鼠标）"
+                                : "AI 操作中 · \(stepTag)（碰屏幕可随时接管）"
+                            Text(titlePrefix)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(client.aiEngine == "antigravity"
+                                    ? Color(red: 196/255, green: 181/255, blue: 253/255)
+                                    : Color(red: 148/255, green: 163/255, blue: 184/255))
+                        }
+                    } else if client.aiState == "confirm" {
+                        Text("需确认高风险操作")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(Color(red: 251/255, green: 191/255, blue: 36/255))
+                    } else if client.aiState == "done" && client.aiEngine == "antigravity" {
+                        Text("谷歌反重力已完成")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundColor(Color(red: 167/255, green: 139/255, blue: 250/255))
+                    }
+                    Text(client.aiState == "confirm" && !client.aiRiskReason.isEmpty ? client.aiRiskReason : client.aiStatusMessage)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white)
+                        .lineLimit(2)
+                }
+
+                Spacer(minLength: 4)
+
+                if client.aiState == "running" {
+                    Button {
+                        client.cancelAICommand()
+                    } label: {
+                        Text("停止")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color(red: 220/255, green: 38/255, blue: 38/255), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else if client.aiState != "confirm" {
+                    HStack(spacing: 4) {
+                        if !client.aiResultDetail.isEmpty {
+                            Button {
+                                HapticManager.trigger("light")
+                                showAIDetailSheet = true
+                            } label: {
+                                Text("看详情")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color(red: 124/255, green: 58/255, blue: 237/255), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if client.aiState == "error" && !client.aiLastCommand.isEmpty {
+                            Button {
+                                client.sendAICommand(client.aiLastCommand)
+                            } label: {
+                                Text("重试")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color(red: 37/255, green: 99/255, blue: 235/255), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Button {
+                            client.dismissAIStatus()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
+                                .padding(6)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if client.aiState == "confirm" {
+                HStack(spacing: 8) {
+                    Button {
+                        client.respondAIConfirm(approved: false)
+                    } label: {
+                        Text("取消")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .background(Color(red: 51/255, green: 65/255, blue: 85/255), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        client.respondAIConfirm(approved: true)
+                    } label: {
+                        Text("确认执行")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundColor(Color(red: 15/255, green: 23/255, blue: 42/255))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .background(Color(red: 251/255, green: 191/255, blue: 36/255), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .background(Color(red: 15/255, green: 23/255, blue: 42/255).opacity(0.94), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(
+                    client.aiState == "confirm"
+                    ? Color(red: 251/255, green: 191/255, blue: 36/255).opacity(0.55)
+                    : Color.white.opacity(0.14),
+                    lineWidth: 0.9
+                )
+        )
+        .shadow(color: Color.black.opacity(0.32), radius: 14, y: 6)
     }
 
     private func dockButton(icon: String, title: String, tint: Color, statusDot: Color? = nil, action: @escaping () -> Void) -> some View {
@@ -1498,23 +2755,17 @@ struct NativeRemoteWorkspace: View {
             .ignoresSafeArea()
 
             VStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: 9) {
-                    Image(systemName: "display")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.white)
-                        .frame(width: 30, height: 30)
-                        .background(Color(red: 15/255, green: 23/255, blue: 42/255), in: RoundedRectangle(cornerRadius: 8.5, style: .continuous))
-                    Text("MyRemote")
-                        .font(.system(size: 17, weight: .bold))
+                HStack(spacing: 10) {
+                    HubBrandLogo(size: 32)
+                    Text("声控远程")
+                        .font(.system(size: 19, weight: .bold))
                         .foregroundColor(Color(red: 15/255, green: 23/255, blue: 42/255))
                     Spacer()
-                    Button {
-                        onOpenServerSettings()
-                    } label: {
-                        Label("切换服务器", systemImage: "server.rack")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundColor(accent)
+                    Button("服务器设置") {
+                        onOpenSettings()
                     }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(accent)
                 }
                 .padding(.top, 12)
 
@@ -1522,7 +2773,7 @@ struct NativeRemoteWorkspace: View {
                     Text("远在千里，")
                         .font(.system(size: 36, weight: .heavy))
                         .foregroundColor(Color(red: 15/255, green: 23/255, blue: 42/255))
-                    Text("如在眼前。")
+                    Text("开口即控。")
                         .font(.system(size: 36, weight: .heavy))
                         .foregroundStyle(
                             LinearGradient(

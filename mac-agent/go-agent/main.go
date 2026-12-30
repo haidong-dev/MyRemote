@@ -152,6 +152,8 @@ type ActiveSession struct {
 	awaitingKeyframe bool
 	videoChClosed    bool
 	replayKfFn       func()
+
+	aiOp *aiOperator
 }
 
 type wsBridge struct {
@@ -526,6 +528,15 @@ func (s *ActiveSession) updateDisplayMode(portrait bool) {
 	if changed {
 		s.flushPendingQuality(needKf)
 	}
+}
+
+func (s *ActiveSession) isPortraitSlice() bool {
+	if s == nil {
+		return false
+	}
+	s.rateMu.Lock()
+	defer s.rateMu.Unlock()
+	return s.isPortrait
 }
 
 func (s *ActiveSession) updateUserMaxFps(fps int) {
@@ -1204,15 +1215,38 @@ func (s *ActiveSession) handleInputMessage(raw []byte) {
 	}
 	if trimmed[0] == '{' {
 		var ctrl struct {
-			Type  string  `json:"type"`
-			Kbps  int     `json:"kbps"`
-			Seq   uint64  `json:"seq"`
-			Mode  string  `json:"mode"`
-			Fps   int     `json:"fps"`
-			RttMs float64 `json:"rttMs"`
+			Type      string  `json:"type"`
+			Kbps      int     `json:"kbps"`
+			Seq       uint64  `json:"seq"`
+			Mode      string  `json:"mode"`
+			Fps       int     `json:"fps"`
+			RttMs     float64 `json:"rttMs"`
+			ID        string  `json:"id"`
+			Text      string  `json:"text"`
+			ConfirmID string  `json:"confirm_id"`
+			Approved  bool    `json:"approved"`
 		}
 		if json.Unmarshal(trimmed, &ctrl) == nil {
 			switch ctrl.Type {
+			case "ai_command":
+				if s.aiOp != nil {
+					s.aiOp.start(ctrl.ID, ctrl.Text)
+				}
+				return
+			case "ai_cancel":
+				if s.aiOp != nil {
+					s.aiOp.cancel("已停止 AI 操控")
+				}
+				return
+			case "ai_confirm":
+				if s.aiOp != nil {
+					s.aiOp.resolveConfirm(ctrl.ConfirmID, ctrl.Approved)
+				}
+				return
+			case "mouse_down", "key_down", "wheel", "text", "quick_action":
+				if s.aiOp != nil && s.aiOp.isRunning() && !s.aiOp.isBackgroundAgent() {
+					s.aiOp.cancel("已切换为手动操作")
+				}
 			case "quality":
 				if ctrl.Kbps > 0 {
 					s.handleClientQuality(ctrl.Kbps)
@@ -1326,9 +1360,14 @@ func (s *ActiveSession) close() {
 	if s.stopMonitor != nil {
 		close(s.stopMonitor)
 	}
+	aiOp := s.aiOp
 	cmd := s.cmd
 	cb := s.onClosed
 	s.closeMu.Unlock()
+
+	if aiOp != nil {
+		aiOp.cancel("")
+	}
 
 	s.stdinMu.Lock()
 	if s.stdin != nil {
@@ -2312,6 +2351,7 @@ func startSession(
 		currentAdaptiveFps:  30,
 		awaitingKeyframe:    true,
 	}
+	sess.aiOp = newAIOperator(sess)
 	pacer.attachSession(sess)
 
 	// Dedicated ordered goroutine for outbound DataChannel control JSON:
@@ -2782,8 +2822,11 @@ func startSession(
 				return
 			}
 			if durUs == 0xFFFFFFFF {
-				// Control JSON message from capture-helper -> copy and forward asynchronously (zero stdout blocking!)
+				// Control JSON message from capture-helper -> consume internal AI snapshots locally, forward the rest asynchronously!
 				ctrlCopy := append([]byte(nil), frame...)
+				if sess.aiOp != nil && sess.aiOp.deliverSnapshot(ctrlCopy) {
+					continue
+				}
 				sess.enqueueDataChannel(ctrlCopy)
 				continue
 			}

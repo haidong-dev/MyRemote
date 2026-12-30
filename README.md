@@ -1,13 +1,13 @@
-# MyRemote
+# MyRemote · 声控远程
 
-**Native, ultra-low-latency open-source remote desktop built specifically for Mac + iPhone.**
+**Voice-first, AI-agent-powered, ultra-low-latency open-source remote control built specifically for Mac + iPhone.**
 
 [中文文档 (README_CN.md)](./README_CN.md) · [Gitee Mirror (国内镜像)](https://gitee.com/xu-haidong2026/MyRemote) · [Releases / Downloads](https://github.com/haidong-dev/MyRemote/releases) · [Privacy](./PRIVACY.md) · [License (MIT)](./LICENSE) · [Security](./SECURITY.md)
 
 ---
 
 > Tired of remote desktop apps with bandwidth throttling, pop-up ads, paywalled 60 FPS, and closed-source background daemons?
-> **MyRemote** is a 100% open-source, self-hosted, native Apple remote desktop suite powered by **ScreenCaptureKit + VideoToolbox (H.265/H.264) + WebRTC P2P + Apple Metal**.
+> **MyRemote (声控远程)** is a 100% open-source, self-hosted, native Apple remote suite powered by **Voice-First AI Command Studio + Local AI Agent (`Antigravity` / Vision Agent) + ScreenCaptureKit + VideoToolbox (H.265/H.264) + WebRTC P2P + Apple Metal**.
 
 ## Prebuilt Standalone Apps
 
@@ -17,7 +17,12 @@
 
 ## Highlights
 
-- **Pure Native iOS Client (`ios-app/`)** — SwiftUI + `RTCMTLVideoView` zero-copy Metal rendering (zero WebView), 120Hz inertial scrolling, pinch-to-zoom, left-edge swipe back, floating 4-button dock, and native keyboard bar.
+- **Voice-First Command & Thought Console (`v2.0`)** — Speak a single sentence from your iPhone to control your Mac without squinting at a tiny desktop screen. Displays live AI reasoning, step timelines, inline high-risk confirmation, and results, with a low-key **Manual** toggle to reveal live desktop & full touch/keyboard controls anytime.
+- **3-Tier Local AI Execution Engine (`mac-agent/go-agent/ai_operator.go`)**:
+  1. **0ms Fast-Path Rules** — Instant app launch, common web/search shortcuts, scroll, refresh, back, close, and undo with zero LLM latency.
+  2. **Local AI Agent Routing (Google Antigravity `agy` CLI)** — Complex file, code, shell, research, and automation tasks automatically delegate to your Mac's local `agy` agent (`MYREMOTE_AI_WORKDIR` configurable, defaults to `$HOME`) with live thought/tool streaming.
+  3. **Vision GUI Agent Fallback** — OpenAI-compatible Vision LLM (`Qwen3-VL` / custom `MYREMOTE_AI_API_KEY`) sees your focused Mac window and performs atomic clicks, CJK-safe typing, and hotkeys with safety guards.
+- **Pure Native iOS Client (`ios-app/`)** — SwiftUI + `RTCMTLVideoView` zero-copy Metal rendering (zero WebView), 120Hz inertial scrolling, pinch-to-zoom, left-edge swipe back, and redesigned minimalist flagship UI (`声控远程` in Chinese / `MyRemote` in English).
 - **Native macOS Client (`mac-client/`)** — Control Mac from Mac with Apple Metal hardware decoding, low-latency trackpad/keyboard passthrough, and instant clipboard sync.
 - **Native Portrait Slice Mode for iPhone** — Automatically crops a crisp portrait strip (`>=1440px` wide) directly from your Mac's main display with zero virtual-display flicker, and restores all windows automatically on disconnect.
 - **Hardware Encoding & Adaptive Bitrate (`mac-agent/`)** — macOS `ScreenCaptureKit` + `VideoToolbox` H.265/H.264 hardware encoder paired with a Go `pion/webrtc/v4` agent (supports up to 60–144 FPS P2P, AIMD congestion control, freeze recovery, and seamless Wi-Fi ⇄ 5G ICE Restart).

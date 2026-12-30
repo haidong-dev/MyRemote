@@ -140,6 +140,23 @@ struct HubToastOverlay: View {
     }
 }
 
+struct HubBrandLogo: View {
+    var size: CGFloat = 28
+
+    var body: some View {
+        let cornerR = size * 0.225
+        Image("BrandIcon")
+            .resizable()
+            .scaledToFill()
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: cornerR, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerR, style: .continuous)
+                    .stroke(Color.black.opacity(0.08), lineWidth: 0.6)
+            )
+    }
+}
+
 // MARK: - Full-Screen Left-Edge Swipe Back Gesture
 
 private struct EdgeSwipeBackModifier: ViewModifier {
@@ -267,9 +284,12 @@ struct MyRemoteApp: App {
                     NativeRemoteWorkspace(
                         baseURL: url,
                         client: remoteClient,
-                        onOpenServerSettings: {
+                        isPrivacyLockEnabled: false,
+                        biometryLabel: "Face ID",
+                        onOpenSettings: {
                             showServerSettings = true
-                        }
+                        },
+                        onLock: {}
                     )
                 } else {
                     MyRemoteOnboardingView(
@@ -285,7 +305,7 @@ struct MyRemoteApp: App {
                     )
                 }
             }
-            .preferredColorScheme(.light)
+            .preferredColorScheme(remoteClient.isSessionActive ? .dark : .light)
             .sheet(isPresented: $showServerSettings) {
                 MyRemoteServerSettingsSheet(
                     serverURL: $savedServerURL,
@@ -330,15 +350,11 @@ private struct MyRemoteOnboardingView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 9) {
-                        Image(systemName: "desktopcomputer")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.white)
-                            .frame(width: 32, height: 32)
-                            .background(HubTheme.inkPrimary, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        Text("MyRemote")
+                        HubBrandLogo(size: 32)
+                        Text("声控远程")
                             .font(.system(size: 18, weight: .bold))
                             .foregroundColor(HubTheme.inkPrimary)
-                        Text("MIT Open Source")
+                        Text("MyRemote · MIT")
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundColor(accent)
                             .padding(.horizontal, 8)
@@ -351,7 +367,7 @@ private struct MyRemoteOnboardingView: View {
                         Text("远在千里，")
                             .font(.system(size: 38, weight: .heavy))
                             .foregroundColor(HubTheme.inkPrimary)
-                        Text("如在眼前。")
+                        Text("开口即控。")
                             .font(.system(size: 38, weight: .heavy))
                             .foregroundStyle(
                                 LinearGradient(

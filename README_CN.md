@@ -1,11 +1,11 @@
-# MyRemote — 专为 Mac + iPhone 打造的极简原生开源远程桌面
+# MyRemote · 声控远程 — 专为 Mac + iPhone 打造的原生开源声控远程软件
 
 [English Documentation (README.md)](./README.md) · [GitHub 主仓库](https://github.com/haidong-dev/MyRemote) · [Gitee 国内镜像](https://gitee.com/xu-haidong2026/MyRemote) · [独立安装包下载](https://github.com/haidong-dev/MyRemote/releases) · [隐私政策](./PRIVACY.md) · [MIT 开源协议](./LICENSE) · [安全说明](./SECURITY.md)
 
 ---
 
 > 受够了商业远程软件的限速、弹窗广告、开 VIP 才给高帧率，以及闭源后台驻留的隐私焦虑？
-> **MyRemote** 是一套 100% 开源、可完全私有化部署的原生远程桌面套件，基于 **macOS ScreenCaptureKit + VideoToolbox（H.265/H.264 硬件编码）+ WebRTC P2P 直连 + Apple Metal 零拷贝渲染**，覆盖 **iOS 原生端、macOS 原生端、Mac 被控端、Web 浏览器端与 Go 自建信令服务**。
+> **MyRemote（中文名：声控远程）** 是一套 100% 开源、可完全私有化部署的原生远程套件，基于 **语音指令 + 本地智能体（谷歌反重力 / 视觉代理）+ macOS ScreenCaptureKit + VideoToolbox（H.265/H.264 硬件编码）+ WebRTC P2P 直连 + Apple Metal 零拷贝渲染**，覆盖 **iOS 原生端、macOS 原生端、Mac 被控端、Web 浏览器端与 Go 自建信令服务**。
 
 ## 独立客户端下载
 
@@ -17,8 +17,14 @@
 
 ## 核心特性
 
+- **声控优先 · 独立指令与思考过程台（`v2.0` 重磅升级）**
+  手机进远程默认进入干净的**指令与思考过程界面**（不强迫盯着小屏看桌面）：底部只保留醒目的「语音指令」主入口与低调的「手动」切换入口；实时展示 AI 思考过程、每一步执行时间轴、高风险操作内联确认卡片与最终结果，随时一键切回实时桌面画面或手动接管。
+- **三层智能路由执行引擎（`mac-agent/go-agent/ai_operator.go`）**
+  1. **0ms 本地极速直达**：打开常用 App、浏览器直搜、滚动、返回、刷新、撤销等常用动作零延迟秒执行；
+  2. **优先接入本地智能体（谷歌反重力 `agy` CLI）**：查文件、写代码、跑脚本、信息整理等复杂任务自动派给 Mac 本机智能体执行（支持 `MYREMOTE_AI_WORKDIR` 自定义工作目录，默认 `$HOME`），并实时流式回传思考与执行结果；
+  3. **GUI 视觉代理兜底**：支持兼容 OpenAI 接口的视觉大模型（配置 `MYREMOTE_AI_API_KEY`），基于聚焦窗口截图自动完成点击、安全中文输入与快捷键操作，并内置防回声与高风险确认护栏。
 - **纯原生 SwiftUI + WebRTC + Metal iOS 客户端（`ios-app/`）**
-  告别 WebView 卡顿，采用 `RTCMTLVideoView` 硬件零拷贝渲染、120Hz 惯性滚屏、双指锚点缩放、全屏左边缘右滑返回、贴手 4 键底部操控栏，以及输入法弹出满宽不缩小适配。
+  告别 WebView 卡顿，采用 `RTCMTLVideoView` 硬件零拷贝渲染、120Hz 惯性滚屏、双指锚点缩放、全屏左边缘右滑返回，以及中英文自动适配显示名（中文系统显示「声控远程」，英文系统显示「MyRemote」）。
 - **纯原生 Mac 桌面控制端（`mac-client/`）**
   Mac 控 Mac 原生 Metal 硬件解码客户端，极低延迟键鼠透传与剪贴板即时同步。
 - **iPhone 竖屏原生主屏裁切（0 虚拟屏 · 0 闪屏）**
