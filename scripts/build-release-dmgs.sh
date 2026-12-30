@@ -162,17 +162,17 @@ swiftc -O -parse-as-library \
 lipo -create -output "$HOST_APP/Contents/MacOS/capture-helper" "$DIST_DIR/capture-helper-arm64" "$DIST_DIR/capture-helper-x86_64"
 rm -f "$DIST_DIR/capture-helper-arm64" "$DIST_DIR/capture-helper-x86_64"
 
-# 2c. Swift MenuBar App (Universal)
+# 2c. Swift MenuBar & Native Pairing Window App (Universal)
 swiftc -O -parse-as-library \
   -target arm64-apple-macos14.0 \
   "$ROOT/mac-agent/menubar/main.swift" \
-  -framework AppKit \
+  -framework AppKit -framework SwiftUI -framework CoreImage -framework ApplicationServices \
   -o "$DIST_DIR/myremote-menubar-arm64"
 
 swiftc -O -parse-as-library \
   -target x86_64-apple-macos14.0 \
   "$ROOT/mac-agent/menubar/main.swift" \
-  -framework AppKit \
+  -framework AppKit -framework SwiftUI -framework CoreImage -framework ApplicationServices \
   -o "$DIST_DIR/myremote-menubar-x86_64"
 
 lipo -create -output "$HOST_APP/Contents/MacOS/myremote-menubar" "$DIST_DIR/myremote-menubar-arm64" "$DIST_DIR/myremote-menubar-x86_64"
@@ -209,6 +209,12 @@ cat > "$HOST_APP/Contents/Info.plist" <<EOF
   <true/>
   <key>NSScreenCaptureUsageDescription</key>
   <string>MyRemote Host captures your Mac screen to stream to your authorized iPhone, iPad, or Mac.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>MyRemote Host advertises itself on your local Wi-Fi so your iPhone can discover and connect directly with zero cloud server.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_myremote._tcp</string>
+  </array>
 </dict>
 </plist>
 EOF

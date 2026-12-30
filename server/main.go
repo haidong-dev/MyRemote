@@ -27,12 +27,14 @@ import (
 )
 
 type Config struct {
-	ListenAddr string
-	Password   string
-	TurnHost   string
-	TurnPort   string
-	TurnSecret string
-	WebDir     string
+	ListenAddr         string
+	Password           string
+	TokenSecret        string
+	TurnHost           string
+	TurnPort           string
+	TurnSecret         string
+	WebDir             string
+	AllowPublicPairing bool
 }
 
 type SignalMessage struct {
@@ -59,15 +61,18 @@ type DeviceInfo struct {
 }
 
 type Client struct {
-	id         string
-	role       string // "agent" or "controller"
-	info       DeviceInfo
-	conn       *websocket.Conn
-	sendCh     chan []byte
-	probeCh    chan struct{}
-	lastActivity atomic.Int64
-	done       chan struct{}
-	closeOnce  sync.Once
+	id              string
+	role            string // "agent" or "controller"
+	info            DeviceInfo
+	isPublic        bool   // true for public device-code paired agents/controllers
+	pairPassHash    string // sha256(deviceID + ":" + pairPass) hex (agent)
+	allowedDeviceID string // non-empty scopes a controller to strictly 1 device ID
+	conn            *websocket.Conn
+	sendCh          chan []byte
+	probeCh         chan struct{}
+	lastActivity    atomic.Int64
+	done            chan struct{}
+	closeOnce       sync.Once
 }
 
 func (c *Client) touch() {
@@ -114,29 +119,39 @@ func newHub() *Hub {
 	}
 }
 
-func (h *Hub) register(c *Client) {
+func (h *Hub) register(c *Client) error {
 	var replaced *Client
 	h.mu.Lock()
 	if c.role == "agent" {
 		if old, ok := h.agents[c.id]; ok {
+			// Prevent hijacking an online public device ID with a different pairing password hash
+			if old.isPublic || c.isPublic {
+				sameSecret := old.pairPassHash != "" && c.pairPassHash != "" &&
+					subtle.ConstantTimeCompare([]byte(old.pairPassHash), []byte(c.pairPassHash)) == 1
+				if !sameSecret {
+					h.mu.Unlock()
+					return fmt.Errorf("device_id_in_use")
+				}
+			}
 			replaced = old
 		}
 		h.agents[c.id] = c
-		log.Printf("[hub] agent online: id=%s name=%s", c.id, c.info.Name)
+		log.Printf("[hub] agent online: id=%s name=%s public=%v", c.id, c.info.Name, c.isPublic)
 	} else {
 		if old, ok := h.controllers[c.id]; ok {
 			replaced = old
 		}
 		h.controllers[c.id] = c
-		log.Printf("[hub] controller online: id=%s", c.id)
+		log.Printf("[hub] controller online: id=%s scope=%q", c.id, c.allowedDeviceID)
 	}
 	h.mu.Unlock()
 	if replaced != nil {
 		replaced.close()
 	}
 	if c.role == "agent" {
-		h.broadcastDevices()
+		h.broadcastDevicesForAgent(c.id, c.isPublic)
 	}
+	return nil
 }
 
 func (h *Hub) unregister(c *Client) {
@@ -154,15 +169,29 @@ func (h *Hub) unregister(c *Client) {
 	}
 	h.mu.Unlock()
 	if c.role == "agent" {
-		h.broadcastDevices()
+		h.broadcastDevicesForAgent(c.id, c.isPublic)
 	}
 }
 
-func (h *Hub) deviceListJSON() []byte {
+func (h *Hub) getAgent(id string) *Client {
 	h.mu.RLock()
-	list := make([]DeviceInfo, 0, len(h.agents))
-	for _, a := range h.agents {
-		list = append(list, a.info)
+	defer h.mu.RUnlock()
+	return h.agents[id]
+}
+
+func (h *Hub) deviceListJSONFor(ctrl *Client) []byte {
+	h.mu.RLock()
+	list := make([]DeviceInfo, 0, 4)
+	if ctrl != nil && ctrl.allowedDeviceID != "" {
+		if a, ok := h.agents[ctrl.allowedDeviceID]; ok {
+			list = append(list, a.info)
+		}
+	} else {
+		for _, a := range h.agents {
+			if !a.isPublic {
+				list = append(list, a.info)
+			}
+		}
 	}
 	h.mu.RUnlock()
 	payload, _ := json.Marshal(list)
@@ -173,24 +202,37 @@ func (h *Hub) deviceListJSON() []byte {
 	return msg
 }
 
-func (h *Hub) broadcastDevices() {
-	data := h.deviceListJSON()
+func (h *Hub) broadcastDevicesForAgent(agentID string, isPublic bool) {
 	h.mu.RLock()
 	ctrls := make([]*Client, 0, len(h.controllers))
 	for _, ctrl := range h.controllers {
-		ctrls = append(ctrls, ctrl)
+		if ctrl.allowedDeviceID != "" {
+			if ctrl.allowedDeviceID == agentID {
+				ctrls = append(ctrls, ctrl)
+			}
+		} else if !isPublic {
+			ctrls = append(ctrls, ctrl)
+		}
 	}
 	h.mu.RUnlock()
 	for _, ctrl := range ctrls {
-		ctrl.send(data)
+		ctrl.send(h.deviceListJSONFor(ctrl))
 	}
 }
 
-func (h *Hub) probeAgents() {
+func (h *Hub) probeAgentsFor(ctrl *Client) {
 	h.mu.RLock()
-	agents := make([]*Client, 0, len(h.agents))
-	for _, a := range h.agents {
-		agents = append(agents, a)
+	var agents []*Client
+	if ctrl != nil && ctrl.allowedDeviceID != "" {
+		if a, ok := h.agents[ctrl.allowedDeviceID]; ok {
+			agents = append(agents, a)
+		}
+	} else {
+		for _, a := range h.agents {
+			if !a.isPublic {
+				agents = append(agents, a)
+			}
+		}
 	}
 	h.mu.RUnlock()
 	for _, a := range agents {
@@ -226,9 +268,22 @@ func (h *Hub) route(from *Client, msg SignalMessage) {
 	h.mu.RLock()
 	var target *Client
 	if from.role == "controller" {
+		if from.allowedDeviceID != "" && msg.TargetID != from.allowedDeviceID {
+			h.mu.RUnlock()
+			errPayload, _ := json.Marshal(map[string]string{"error": "forbidden_target", "target_id": msg.TargetID})
+			errMsg, _ := json.Marshal(SignalMessage{Type: "error", Payload: errPayload})
+			from.send(errMsg)
+			return
+		}
 		target = h.agents[msg.TargetID]
+		if target != nil && from.allowedDeviceID == "" && target.isPublic {
+			target = nil
+		}
 	} else {
 		target = h.controllers[msg.TargetID]
+		if target != nil && from.isPublic && target.allowedDeviceID != from.id {
+			target = nil
+		}
 	}
 	h.mu.RUnlock()
 
@@ -330,51 +385,131 @@ func checkPassword(cfg Config, provided string) bool {
 	return subtle.ConstantTimeCompare([]byte(cfg.Password), []byte(provided)) == 1
 }
 
+func tokenSigningKey(cfg Config) []byte {
+	sec := cfg.TokenSecret
+	if sec == "" {
+		sec = cfg.Password
+	}
+	return []byte("myremote-ws-token:" + sec)
+}
+
 // Short-lived HMAC token so WebSocket URLs do not leak the master password into proxy logs
 func issueWSToken(cfg Config, ttl time.Duration) (string, int64) {
 	exp := time.Now().Add(ttl).Unix()
 	expStr := strconv.FormatInt(exp, 10)
-	mac := hmac.New(sha256.New, []byte("myremote-ws-token:"+cfg.Password))
+	mac := hmac.New(sha256.New, tokenSigningKey(cfg))
 	mac.Write([]byte(expStr))
 	sig := hex.EncodeToString(mac.Sum(nil))
 	return expStr + "." + sig, exp
 }
 
-func verifyWSToken(cfg Config, token string) bool {
-	parts := strings.SplitN(token, ".", 2)
-	if len(parts) != 2 {
-		return false
-	}
-	exp, err := strconv.ParseInt(parts[0], 10, 64)
-	if err != nil || time.Now().Unix() > exp {
-		return false
-	}
-	mac := hmac.New(sha256.New, []byte("myremote-ws-token:"+cfg.Password))
-	mac.Write([]byte(parts[0]))
-	expected := hex.EncodeToString(mac.Sum(nil))
-	return subtle.ConstantTimeCompare([]byte(expected), []byte(parts[1])) == 1
+// Scoped HMAC token restricted strictly to a single paired device ID (used by public pairing & LAN mode)
+func issueScopedWSToken(cfg Config, deviceID string, ttl time.Duration) (string, int64) {
+	exp := time.Now().Add(ttl).Unix()
+	expStr := strconv.FormatInt(exp, 10)
+	encodedID := base64.RawURLEncoding.EncodeToString([]byte(deviceID))
+	mac := hmac.New(sha256.New, tokenSigningKey(cfg))
+	mac.Write([]byte(expStr + ":dev:" + encodedID))
+	sig := hex.EncodeToString(mac.Sum(nil))
+	return expStr + "." + encodedID + "." + sig, exp
 }
 
-func authorizeRequest(cfg Config, r *http.Request) bool {
-	if token := r.Header.Get("X-Remote-Token"); token != "" && verifyWSToken(cfg, token) {
-		return true
+// verifyAnyWSToken returns (valid, scopedDeviceID). Empty scopedDeviceID means legacy global token.
+func verifyAnyWSToken(cfg Config, token string) (bool, string) {
+	parts := strings.Split(token, ".")
+	if len(parts) == 2 {
+		exp, err := strconv.ParseInt(parts[0], 10, 64)
+		if err != nil || time.Now().Unix() > exp {
+			return false, ""
+		}
+		mac := hmac.New(sha256.New, tokenSigningKey(cfg))
+		mac.Write([]byte(parts[0]))
+		expected := hex.EncodeToString(mac.Sum(nil))
+		return subtle.ConstantTimeCompare([]byte(expected), []byte(parts[1])) == 1, ""
 	}
-	if token := r.URL.Query().Get("token"); token != "" && verifyWSToken(cfg, token) {
-		return true
+	if len(parts) == 3 {
+		exp, err := strconv.ParseInt(parts[0], 10, 64)
+		if err != nil || time.Now().Unix() > exp {
+			return false, ""
+		}
+		mac := hmac.New(sha256.New, tokenSigningKey(cfg))
+		mac.Write([]byte(parts[0] + ":dev:" + parts[1]))
+		expected := hex.EncodeToString(mac.Sum(nil))
+		if subtle.ConstantTimeCompare([]byte(expected), []byte(parts[2])) != 1 {
+			return false, ""
+		}
+		rawID, err := base64.RawURLEncoding.DecodeString(parts[1])
+		if err != nil || len(rawID) == 0 {
+			return false, ""
+		}
+		return true, string(rawID)
+	}
+	return false, ""
+}
+
+// authorizeRequestEx returns (authorized, scopedDeviceID)
+func authorizeRequestEx(cfg Config, r *http.Request) (bool, string) {
+	if token := r.Header.Get("X-Remote-Token"); token != "" {
+		if ok, scope := verifyAnyWSToken(cfg, token); ok {
+			return true, scope
+		}
+	}
+	if token := r.URL.Query().Get("token"); token != "" {
+		if ok, scope := verifyAnyWSToken(cfg, token); ok {
+			return true, scope
+		}
 	}
 	if pass := r.Header.Get("X-Remote-Pass"); pass != "" && checkPassword(cfg, pass) {
-		return true
+		return true, ""
 	}
 	if pass := r.URL.Query().Get("pass"); pass != "" && checkPassword(cfg, pass) {
-		return true
+		return true, ""
 	}
-	return false
+	return false, ""
+}
+
+func normalizeDeviceCode(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(raw) {
+		if r == ' ' || r == '-' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func isValidSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+func computePairPassHash(deviceID, pairPass string) string {
+	sum := sha256.Sum256([]byte(deviceID + ":" + pairPass))
+	return hex.EncodeToString(sum[:])
 }
 
 type ICEServer struct {
 	URLs       []string `json:"urls"`
 	Username   string   `json:"username,omitempty"`
 	Credential string   `json:"credential,omitempty"`
+}
+
+func buildPublicSTUNConfig() ([]ICEServer, int64) {
+	expiry := time.Now().Add(24 * time.Hour).Unix()
+	return []ICEServer{
+		{
+			URLs: []string{
+				"stun:stun.miwifi.com:3478",
+				"stun:stun.qq.com:3478",
+				"stun:stun.cloudflare.com:3478",
+				"stun:stun.l.google.com:19302",
+			},
+		},
+	}, expiry
 }
 
 func buildICEConfig(cfg Config, clientID string) ([]ICEServer, int64) {
@@ -385,7 +520,6 @@ func buildICEConfig(cfg Config, clientID string) ([]ICEServer, int64) {
 		if port == "" {
 			port = "3478"
 		}
-		// Put self-hosted low-latency Shanghai STUN first + 1 domestic fallback STUN to keep ICE gathering fast
 		servers = append(servers, ICEServer{
 			URLs: []string{
 				fmt.Sprintf("stun:%s:%s", cfg.TurnHost, port),
@@ -407,33 +541,81 @@ func buildICEConfig(cfg Config, clientID string) ([]ICEServer, int64) {
 			})
 		}
 	} else {
-		servers = append(servers, ICEServer{
-			URLs: []string{
-				"stun:stun.miwifi.com:3478",
-				"stun:stun.qq.com:3478",
-			},
-		})
+		return buildPublicSTUNConfig()
 	}
 	return servers, expiry
 }
 
-func main() {
-	cfg := Config{
-		ListenAddr: envOr("LISTEN_ADDR", ":9765"),
-		Password:   envOr("REMOTE_PASS", "change-me-please"),
-		TurnHost:   envOr("TURN_HOST", ""),
-		TurnPort:   envOr("TURN_PORT", "3478"),
-		TurnSecret: envOr("TURN_SECRET", ""),
-		WebDir:     envOr("WEB_DIR", "../web"),
-	}
-
-	hub := newHub()
-	limiter := newAuthLimiter()
+func buildServerHandler(cfg Config, hub *Hub, limiter *authLimiter) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"ok":true}`))
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":                   true,
+			"public_pairing":       cfg.AllowPublicPairing,
+			"version":              "2.1.0",
+		})
+	})
+
+	// Zero-config public / device-code pairing authentication (isolated per device ID, P2P STUN only)
+	mux.HandleFunc("/api/pair/auth", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !cfg.AllowPublicPairing {
+			http.Error(w, "public pairing disabled", http.StatusForbidden)
+			return
+		}
+		ip := clientIP(r)
+		if limiter.isBlocked(ip) {
+			http.Error(w, "too many attempts, try again later", http.StatusTooManyRequests)
+			return
+		}
+		var body struct {
+			DeviceID string `json:"device_id"`
+			Password string `json:"password"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+			http.Error(w, "bad json", http.StatusBadRequest)
+			return
+		}
+		devID := normalizeDeviceCode(body.DeviceID)
+		if devID == "" || strings.TrimSpace(body.Password) == "" {
+			http.Error(w, "missing device_id or password", http.StatusBadRequest)
+			return
+		}
+		agent := hub.getAgent(devID)
+		if agent == nil || agent.pairPassHash == "" {
+			limiter.recordFail(ip)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "device_offline"})
+			return
+		}
+		providedHash := computePairPassHash(devID, strings.TrimSpace(body.Password))
+		if subtle.ConstantTimeCompare([]byte(agent.pairPassHash), []byte(providedHash)) != 1 {
+			limiter.recordFail(ip)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "invalid_password"})
+			return
+		}
+		iceServers, iceExp := buildPublicSTUNConfig()
+		wsToken, wsTokenExp := issueScopedWSToken(cfg, devID, 12*time.Hour)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":                  true,
+			"device_id":           devID,
+			"device":              agent.info,
+			"ice_servers":         iceServers,
+			"ice_expires_at":      iceExp,
+			"ws_token":            wsToken,
+			"ws_token_expires_at": wsTokenExp,
+			"public_pair":         true,
+		})
 	})
 
 	mux.HandleFunc("/api/auth", func(w http.ResponseWriter, r *http.Request) {
@@ -477,7 +659,30 @@ func main() {
 			http.Error(w, "too many attempts", http.StatusTooManyRequests)
 			return
 		}
-		if !authorizeRequest(cfg, r) {
+		// Public pairing agent ICE bootstrap (P2P STUN only, no owner TURN secret exposed)
+		if r.URL.Query().Get("public") == "1" {
+			if !cfg.AllowPublicPairing {
+				http.Error(w, "public pairing disabled", http.StatusForbidden)
+				return
+			}
+			pairHash := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Pair-Pass-Hash")))
+			if !isValidSHA256Hex(pairHash) {
+				http.Error(w, "invalid pair hash", http.StatusBadRequest)
+				return
+			}
+			iceServers, iceExp := buildPublicSTUNConfig()
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ice_servers":    iceServers,
+				"ice_expires_at": iceExp,
+				"public_pair":    true,
+			})
+			return
+		}
+
+		authed, scopedDevID := authorizeRequestEx(cfg, r)
+		if !authed {
 			limiter.recordFail(ip)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -486,8 +691,17 @@ func main() {
 		if clientID == "" {
 			clientID = "client"
 		}
-		iceServers, iceExp := buildICEConfig(cfg, clientID)
-		wsToken, wsTokenExp := issueWSToken(cfg, 12*time.Hour)
+		var iceServers []ICEServer
+		var iceExp int64
+		var wsToken string
+		var wsTokenExp int64
+		if scopedDevID != "" {
+			iceServers, iceExp = buildPublicSTUNConfig()
+			wsToken, wsTokenExp = issueScopedWSToken(cfg, scopedDevID, 12*time.Hour)
+		} else {
+			iceServers, iceExp = buildICEConfig(cfg, clientID)
+			wsToken, wsTokenExp = issueWSToken(cfg, 12*time.Hour)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -504,19 +718,44 @@ func main() {
 			http.Error(w, "too many attempts", http.StatusTooManyRequests)
 			return
 		}
-		if !authorizeRequest(cfg, r) {
-			limiter.recordFail(ip)
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
 		q := r.URL.Query()
 		role := q.Get("role")
 		if role != "agent" && role != "controller" {
 			http.Error(w, "invalid role", http.StatusBadRequest)
 			return
 		}
-		id := q.Get("id")
+
+		authed, scopedDevID := authorizeRequestEx(cfg, r)
+		isPublicAgent := false
+		pairPassHash := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Pair-Pass-Hash")))
+		if pairPassHash == "" {
+			pairPassHash = strings.ToLower(strings.TrimSpace(q.Get("pair_hash")))
+		}
+		if pairPassHash != "" && !isValidSHA256Hex(pairPassHash) {
+			pairPassHash = ""
+		}
+
+		if !authed {
+			// Allow public device-code agent registration when public pairing is enabled
+			if role == "agent" && q.Get("public") == "1" && cfg.AllowPublicPairing && pairPassHash != "" {
+				isPublicAgent = true
+			} else {
+				limiter.recordFail(ip)
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+		} else if role == "agent" && scopedDevID != "" {
+			// Scoped controller tokens cannot register as agents
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+
+		id := normalizeDeviceCode(q.Get("id"))
 		if id == "" {
+			if isPublicAgent {
+				http.Error(w, "missing device id", http.StatusBadRequest)
+				return
+			}
 			id = fmt.Sprintf("%s-%d", role, time.Now().UnixNano())
 		}
 		name := q.Get("name")
@@ -531,8 +770,11 @@ func main() {
 		}
 
 		client := &Client{
-			id:   id,
-			role: role,
+			id:              id,
+			role:            role,
+			isPublic:        isPublicAgent || scopedDevID != "",
+			pairPassHash:    pairPassHash,
+			allowedDeviceID: scopedDevID,
 			info: DeviceInfo{
 				ID:          id,
 				Name:        name,
@@ -545,13 +787,18 @@ func main() {
 			done:    make(chan struct{}),
 		}
 		client.touch()
-		hub.register(client)
+		if err := hub.register(client); err != nil {
+			errPayload, _ := json.Marshal(map[string]string{"error": err.Error()})
+			errMsg, _ := json.Marshal(SignalMessage{Type: "error", Payload: errPayload})
+			_ = conn.WriteMessage(websocket.TextMessage, errMsg)
+			_ = conn.Close()
+			return
+		}
 
 		pingInterval := 15 * time.Second
 		readTimeout := 45 * time.Second
 		writeTimeout := 10 * time.Second
 		if role == "agent" {
-			// Tolerate brief cellular/relay jitter without dropping online presence while still catching dead Macs within 25s
 			pingInterval = 8 * time.Second
 			readTimeout = 25 * time.Second
 			writeTimeout = 8 * time.Second
@@ -577,7 +824,6 @@ func main() {
 						return
 					}
 				case <-client.probeCh:
-					// Immediate liveness ping triggered when a controller connects; evict sleeping/dead Macs within 5s
 					probeSentAt := time.Now().UnixNano()
 					_ = conn.SetWriteDeadline(time.Now().Add(4 * time.Second))
 					if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
@@ -602,10 +848,10 @@ func main() {
 			}
 		}()
 
-		// Send initial device list to controller & immediately probe agents for freshness
+		// Send initial device list to controller & immediately probe relevant agents for freshness
 		if role == "controller" {
-			client.send(hub.deviceListJSON())
-			hub.probeAgents()
+			client.send(hub.deviceListJSONFor(client))
+			hub.probeAgentsFor(client)
 		}
 
 		// Read pump
@@ -667,7 +913,7 @@ func main() {
 						client.info.Charging = *meta.Charging
 					}
 					hub.mu.Unlock()
-					hub.broadcastDevices()
+					hub.broadcastDevicesForAgent(client.id, client.isPublic)
 				}
 				continue
 			}
@@ -744,7 +990,6 @@ func main() {
 	})
 
 	absWeb, _ := filepath.Abs(cfg.WebDir)
-	log.Printf("[server] listening on %s | webDir=%s | turn=%s:%s", cfg.ListenAddr, absWeb, cfg.TurnHost, cfg.TurnPort)
 	fileSrv := http.FileServer(http.Dir(absWeb))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" || strings.HasSuffix(r.URL.Path, ".html") {
@@ -752,10 +997,32 @@ func main() {
 		}
 		fileSrv.ServeHTTP(w, r)
 	})
+	return mux
+}
+
+func main() {
+	allowPub := strings.ToLower(envOr("ALLOW_PUBLIC_PAIRING", "true"))
+	cfg := Config{
+		ListenAddr:         envOr("LISTEN_ADDR", ":9765"),
+		Password:           envOr("REMOTE_PASS", "change-me-please"),
+		TokenSecret:        envOr("TOKEN_SECRET", ""),
+		TurnHost:           envOr("TURN_HOST", ""),
+		TurnPort:           envOr("TURN_PORT", "3478"),
+		TurnSecret:         envOr("TURN_SECRET", ""),
+		WebDir:             envOr("WEB_DIR", "../web"),
+		AllowPublicPairing: allowPub != "false" && allowPub != "0" && allowPub != "no",
+	}
+
+	hub := newHub()
+	limiter := newAuthLimiter()
+	handler := buildServerHandler(cfg, hub, limiter)
+
+	absWeb, _ := filepath.Abs(cfg.WebDir)
+	log.Printf("[server] listening on %s | webDir=%s | turn=%s:%s | publicPairing=%v", cfg.ListenAddr, absWeb, cfg.TurnHost, cfg.TurnPort, cfg.AllowPublicPairing)
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           mux,
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}

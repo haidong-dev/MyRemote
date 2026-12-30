@@ -17,6 +17,10 @@
 
 ## Highlights
 
+- **Zero-Friction Pairing (`v2.1` — No Cloud Server Needed on Same Wi-Fi!)**:
+  - **Built-in LAN Signaling + Apple Bonjour (`_myremote._tcp`)**: Double-click `MyRemoteAgent.app` on Mac to immediately display a scannable QR Code, 9-digit Device Code, and Pairing Password. Open **MyRemote** on iPhone to auto-discover nearby Macs or scan the QR code and connect in seconds — **zero VPS, zero domain, zero config**.
+  - **Multi-Tenant Public Signaling P2P Mode**: Optional public or self-hosted signaling server (`POST /api/pair/auth`) isolates every user strictly by 9-digit Device Code + per-device password hash, using free STUN P2P punch-through so video stays end-to-end encrypted with near-zero server bandwidth cost.
+  - **Smart LAN → Cloud Fallback**: One QR code encodes both LAN address and optional signaling URL; iPhone probes LAN in <0.9s for direct local speed and seamlessly falls back to internet P2P on 5G.
 - **Voice-First Command & Thought Console (`v2.0`)** — Speak a single sentence from your iPhone to control your Mac without squinting at a tiny desktop screen. Displays live AI reasoning, step timelines, inline high-risk confirmation, and results, with a low-key **Manual** toggle to reveal live desktop & full touch/keyboard controls anytime.
 - **3-Tier Local AI Execution Engine (`mac-agent/go-agent/ai_operator.go`)**:
   1. **0ms Fast-Path Rules** — Instant app launch, common web/search shortcuts, scroll, refresh, back, close, and undo with zero LLM latency.

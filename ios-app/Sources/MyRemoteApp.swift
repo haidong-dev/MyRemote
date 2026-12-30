@@ -264,6 +264,7 @@ struct MyRemoteApp: App {
 
     @AppStorage("myremote_server_url_v1") private var savedServerURL: String = ""
     @State private var showServerSettings: Bool = false
+    @State private var showQuickPairSheet: Bool = false
     @State private var isDemoMode: Bool = false
 
     private var parsedServerURL: URL? {
@@ -289,7 +290,10 @@ struct MyRemoteApp: App {
                         onOpenSettings: {
                             showServerSettings = true
                         },
-                        onLock: {}
+                        onLock: {},
+                        onOpenQuickPair: {
+                            showQuickPairSheet = true
+                        }
                     )
                 } else {
                     MyRemoteOnboardingView(
@@ -311,6 +315,25 @@ struct MyRemoteApp: App {
                     serverURL: $savedServerURL,
                     client: remoteClient
                 )
+            }
+            .sheet(isPresented: $showQuickPairSheet) {
+                QuickPairMacSheet(client: remoteClient) { newURL in
+                    savedServerURL = newURL
+                }
+            }
+            .onOpenURL { url in
+                if let payload = ParsedPairingPayload.parse(from: url.absoluteString) {
+                    Task {
+                        if let connectedURL = await remoteClient.connectSmartPairing(
+                            lanURL: payload.lanURL,
+                            cloudURL: payload.cloudURL,
+                            deviceID: payload.deviceID,
+                            password: payload.password
+                        ) {
+                            savedServerURL = connectedURL.absoluteString
+                        }
+                    }
+                }
             }
             .onChange(of: scenePhase) { phase in
                 if phase == .active {
@@ -335,8 +358,10 @@ private struct MyRemoteOnboardingView: View {
     @State private var passDraft: String = ""
     @State private var connecting: Bool = false
     @State private var errorMessage: String = ""
+    @State private var showQuickPair: Bool = false
+    @State private var showSelfHostedForm: Bool = false
 
-    private let accent = Color(red: 37/255, green: 99/255, blue: 235/255)
+    private let accent = Color(red: 10/255, green: 132/255, blue: 255/255)
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -378,61 +403,36 @@ private struct MyRemoteOnboardingView: View {
                             )
                     }
 
-                    Text("输入你自建的 MyRemote 信令服务器地址与访问密码，验证一次即安全保存在系统钥匙串。")
+                    Text("在 Mac 打开「声控远程被控端」，同 Wi-Fi 下无需配置任何服务器，扫一扫二维码或自动发现即可秒连。")
                         .font(.system(size: 13.5))
                         .foregroundColor(HubTheme.inkSecondary)
                         .lineSpacing(3)
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("服务器地址")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(HubTheme.inkSecondary)
-                            TextField("https://remote.example.com", text: $urlDraft)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .keyboardType(.URL)
-                                .font(.system(size: 15.5))
-                                .padding(14)
-                                .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.black.opacity(0.08), lineWidth: 1))
-                        }
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("访问密码")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(HubTheme.inkSecondary)
-                            SecureField("输入 REMOTE_PASS 密码", text: $passDraft)
-                                .font(.system(size: 15.5))
-                                .padding(14)
-                                .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.black.opacity(0.08), lineWidth: 1))
-                        }
-                    }
-
+                    // Primary Zero-Friction CTA: QR Scan + LAN Auto-Discovery
                     Button {
-                        Task { await connectNow() }
+                        HapticManager.trigger("medium")
+                        showQuickPair = true
                     } label: {
-                        HStack(spacing: 8) {
-                            if connecting {
-                                ProgressView().tint(.white)
-                            }
-                            Text(connecting ? "正在连接…" : "连接我的服务器")
-                                .font(.system(size: 15.5, weight: .semibold))
+                        HStack(spacing: 10) {
+                            Image(systemName: "qrcode.viewfinder")
+                                .font(.system(size: 19, weight: .bold))
+                            Text("扫一扫 / 局域网配对我的 Mac")
+                                .font(.system(size: 16, weight: .bold))
                         }
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14.5)
-                        .background(accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .padding(.vertical, 16)
+                        .background(
+                            LinearGradient(
+                                colors: [Color(red: 38/255, green: 153/255, blue: 255/255), Color(red: 0/255, green: 85/255, blue: 212/255)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            in: RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        )
+                        .shadow(color: accent.opacity(0.28), radius: 12, y: 6)
                     }
-                    .disabled(urlDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || passDraft.isEmpty || connecting)
-                    .opacity((urlDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || passDraft.isEmpty) ? 0.55 : 1)
-
-                    if !errorMessage.isEmpty {
-                        Text(errorMessage)
-                            .font(.system(size: 12.5))
-                            .foregroundColor(.red)
-                    }
+                    .buttonStyle(.plain)
 
                     Button {
                         onEnterDemo()
@@ -440,7 +440,7 @@ private struct MyRemoteOnboardingView: View {
                         HStack(spacing: 7) {
                             Image(systemName: "play.rectangle.fill")
                                 .font(.system(size: 13.5))
-                            Text("体验交互演示 (无需服务器)")
+                            Text("体验交互演示 (无需电脑)")
                                 .font(.system(size: 14.5, weight: .semibold))
                         }
                         .foregroundColor(HubTheme.inkPrimary)
@@ -450,18 +450,79 @@ private struct MyRemoteOnboardingView: View {
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.black.opacity(0.09), lineWidth: 1))
                     }
 
-                    Spacer(minLength: 18)
+                    // Collapsible Self-Hosted Server Login (for advanced / private VPS users)
+                    DisclosureGroup(isExpanded: $showSelfHostedForm) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("服务器地址")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(HubTheme.inkSecondary)
+                                TextField("https://remote.example.com", text: $urlDraft)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .keyboardType(.URL)
+                                    .font(.system(size: 15))
+                                    .padding(13)
+                                    .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.black.opacity(0.08), lineWidth: 1))
+                            }
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("访问密码")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(HubTheme.inkSecondary)
+                                SecureField("输入 REMOTE_PASS 密码", text: $passDraft)
+                                    .font(.system(size: 15))
+                                    .padding(13)
+                                    .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.black.opacity(0.08), lineWidth: 1))
+                            }
+
+                            Button {
+                                Task { await connectNow() }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    if connecting {
+                                        ProgressView().tint(.white)
+                                    }
+                                    Text(connecting ? "正在连接…" : "连接自建服务器")
+                                        .font(.system(size: 14.5, weight: .semibold))
+                                }
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12.5)
+                                .background(HubTheme.inkPrimary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .disabled(urlDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || passDraft.isEmpty || connecting)
+
+                            if !errorMessage.isEmpty {
+                                Text(errorMessage)
+                                    .font(.system(size: 12.5))
+                                    .foregroundColor(.red)
+                            }
+                        }
+                        .padding(.top, 10)
+                    } label: {
+                        Text("使用自建服务器登录（极客 / 私有部署）")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(HubTheme.inkSecondary)
+                    }
+                    .padding(14)
+                    .background(Color.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.black.opacity(0.06), lineWidth: 1))
+
+                    Spacer(minLength: 10)
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("还没有部署服务端？")
+                        Text("还没有安装 Mac 被控端？")
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundColor(HubTheme.inkPrimary)
-                        Text("在 GitHub 仓库查看 3 分钟 Docker + Go 自建部署教程（完全开源 · 无广告 · 不限速）。")
+                        Text("前往 GitHub 下载苹果公证的 MyRemote Host 安装包，双击打开即可生成配对二维码（MIT 开源 · 无广告 · 不限速）。")
                             .font(.system(size: 12))
                             .foregroundColor(HubTheme.inkSecondary)
                         HStack(spacing: 16) {
-                            if let gh = URL(string: "https://github.com/haidong-dev/MyRemote") {
-                                Link("GitHub 开源仓库 →", destination: gh)
+                            if let gh = URL(string: "https://github.com/haidong-dev/MyRemote/releases") {
+                                Link("下载 Mac 被控端 →", destination: gh)
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .foregroundColor(accent)
                             }
@@ -478,6 +539,11 @@ private struct MyRemoteOnboardingView: View {
                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.black.opacity(0.06), lineWidth: 1))
                 }
                 .padding(24)
+            }
+        }
+        .sheet(isPresented: $showQuickPair) {
+            QuickPairMacSheet(client: client) { newURL in
+                onConfigured(newURL)
             }
         }
         .onAppear {

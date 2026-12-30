@@ -1421,13 +1421,20 @@ func (s *ActiveSession) close() {
 
 var httpClient = &http.Client{Timeout: 10 * time.Second}
 
-func fetchICEServers(serverHTTP, pass, id string) ([]webrtc.ICEServer, string, time.Time, error) {
+func fetchICEServers(serverHTTP, pass, id, pairPassHash string, publicMode bool) ([]webrtc.ICEServer, string, time.Time, error) {
 	u := fmt.Sprintf("%s/api/ice?id=%s", strings.TrimRight(serverHTTP, "/"), url.QueryEscape(id))
+	if publicMode {
+		u += "&public=1"
+	}
 	req, err := http.NewRequest(http.MethodGet, u, nil)
 	if err != nil {
 		return nil, "", time.Time{}, err
 	}
-	req.Header.Set("X-Remote-Pass", pass)
+	if publicMode {
+		req.Header.Set("X-Pair-Pass-Hash", pairPassHash)
+	} else {
+		req.Header.Set("X-Remote-Pass", pass)
+	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, "", time.Time{}, err
@@ -1454,22 +1461,39 @@ func fetchICEServers(serverHTTP, pass, id string) ([]webrtc.ICEServer, string, t
 }
 
 func main() {
-	hostName, _ := os.Hostname()
+	hostCfg := loadOrCreateHostConfig()
+	applyHostConfigEnv(hostCfg)
+
 	defaultPass := os.Getenv("REMOTE_PASS")
-	if defaultPass == "" {
-		defaultPass = "change-me-please"
-	}
-	serverURL := flag.String("server", "http://127.0.0.1:9765", "Signaling server base URL (e.g. https://remote.example.com)")
-	password := flag.String("pass", defaultPass, "Access password (or REMOTE_PASS env)")
-	deviceID := flag.String("id", hostName, "Unique device ID")
-	deviceName := flag.String("name", hostName, "Display name")
+	serverURL := flag.String("server", "", "Signaling server base URL (leave empty for zero-server LAN mode, or read from host-config.json)")
+	password := flag.String("pass", defaultPass, "Self-hosted server password (or REMOTE_PASS env; empty = public device-code pairing)")
+	deviceID := flag.String("id", "", "Unique device ID (defaults to persisted 9-digit pairing code)")
+	deviceName := flag.String("name", "", "Display name")
 	helperPath := flag.String("helper", "", "Path to capture-helper binary")
+	lanPort := flag.Int("lan-port", -1, "Local LAN direct signaling port (0 to disable, -1 to use host-config.json)")
+	managed := flag.Bool("managed", false, "Launched by myremote-menubar (do not spawn menubar again)")
 	flag.Parse()
-	if *password == "" {
-		if envPass := os.Getenv("REMOTE_PASS"); envPass != "" {
-			*password = envPass
-		}
+
+	if *deviceID == "" {
+		*deviceID = hostCfg.DeviceID
 	}
+	if *deviceName == "" {
+		*deviceName = hostCfg.DeviceName
+	}
+	if *serverURL == "" {
+		*serverURL = strings.TrimSpace(hostCfg.SignalServer)
+	}
+	if *password == "" {
+		*password = strings.TrimSpace(hostCfg.ServerPassword)
+	}
+	if *lanPort < 0 {
+		*lanPort = hostCfg.LANPort
+	}
+	pairPassHash := computePairPassHash(*deviceID, hostCfg.PairPassword)
+	publicMode := *serverURL != "" && (*password == "" || *password == "change-me-please")
+
+	activeDevID.Store(*deviceID)
+	activeSignal.Store(*serverURL)
 
 	if *helperPath == "" {
 		exe, _ := os.Executable()
@@ -1479,7 +1503,8 @@ func main() {
 		log.Fatalf("[agent] capture-helper not found at %s (build swift-helper first)", *helperPath)
 	}
 
-	log.Printf("[agent] starting %s | id=%s name=%s server=%s helper=%s", agentVersion, *deviceID, *deviceName, *serverURL, *helperPath)
+	log.Printf("[agent] starting %s | id=%s name=%s lanPort=%d server=%q publicMode=%v helper=%s",
+		agentVersion, *deviceID, *deviceName, *lanPort, *serverURL, publicMode, *helperPath)
 
 	// Keep Mac awake from idle sleep (display still sleeps normally) without wrapping parent TCC process
 	var mbCmd *exec.Cmd
@@ -1488,14 +1513,16 @@ func main() {
 		if caffCmd.Start() == nil {
 			go func() { _ = caffCmd.Wait() }()
 		}
-		if exe, err := os.Executable(); err == nil {
-			menubarPath := filepath.Join(filepath.Dir(exe), "myremote-menubar")
-			if _, err := os.Stat(menubarPath); err == nil {
-				_ = exec.Command("pkill", "-u", strconv.Itoa(os.Getuid()), "-x", "myremote-menubar").Run()
-				cmd := exec.Command(menubarPath)
-				if cmd.Start() == nil {
-					mbCmd = cmd
-					go func() { _ = cmd.Wait() }()
+		if !*managed {
+			if exe, err := os.Executable(); err == nil {
+				menubarPath := filepath.Join(filepath.Dir(exe), "myremote-menubar")
+				if _, err := os.Stat(menubarPath); err == nil {
+					_ = exec.Command("pkill", "-u", strconv.Itoa(os.Getuid()), "-x", "myremote-menubar").Run()
+					cmd := exec.Command(menubarPath, "--background")
+					if cmd.Start() == nil {
+						mbCmd = cmd
+						go func() { _ = cmd.Wait() }()
+					}
 				}
 			}
 		}
@@ -1519,6 +1546,39 @@ func main() {
 	bridge := &wsBridge{}
 	defer holder.closeActive()
 
+	// Always start built-in LAN direct signaling server (zero cloud server required on same Wi-Fi / Tailscale)
+	if *lanPort > 0 {
+		if _, err := startLANSignalingServer(*lanPort, *deviceID, *deviceName, hostCfg.PairPassword, *helperPath, holder, stopApp); err != nil {
+			log.Printf("[lan] warn: failed to start local LAN server: %v", err)
+		}
+	}
+
+	// Periodic heartbeat to status.json even in pure LAN-only mode
+	go func() {
+		t := time.NewTicker(15 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-stopApp:
+				return
+			case <-t.C:
+				writeStatusFile(holder, *deviceName)
+			}
+		}
+	}()
+
+	writeStatusFile(holder, *deviceName)
+
+	// If no cloud signaling server is configured, run cleanly in zero-server LAN direct mode
+	if *serverURL == "" {
+		log.Printf("[agent] running in zero-server LAN direct mode (port=%d). Configure signal_server to enable 5G/internet P2P.", lanBoundPort.Load())
+		<-stopApp
+		wsOnline.Store(false)
+		holder.closeActive()
+		writeStatusFile(holder, *deviceName)
+		return
+	}
+
 	for {
 		select {
 		case <-stopApp:
@@ -1530,7 +1590,7 @@ func main() {
 		}
 		wsOnline.Store(false)
 		writeStatusFile(holder, *deviceName)
-		if err := runLoop(*serverURL, *password, *deviceID, *deviceName, *helperPath, holder, bridge, stopApp); err != nil {
+		if err := runLoop(*serverURL, *password, *deviceID, *deviceName, *helperPath, pairPassHash, publicMode, holder, bridge, stopApp); err != nil {
 			log.Printf("[agent] disconnected: %v (reconnecting in 3s...)", err)
 		}
 		wsOnline.Store(false)
@@ -1610,16 +1670,24 @@ func writeStatusFile(holder *sessionHolder, name string) {
 	if holder != nil {
 		inSession, codec = holder.status()
 	}
+	lanIPStr, _ := lanBoundIP.Load().(string)
+	devIDStr, _ := activeDevID.Load().(string)
+	sigStr, _ := activeSignal.Load().(string)
 	st := map[string]any{
-		"online":     wsOnline.Load(),
-		"in_session": inSession,
-		"paused":     isAgentPaused(),
-		"codec":      codec,
-		"version":    agentVersion,
-		"name":       name,
-		"battery":    pct,
-		"charging":   charging,
-		"updated_at": time.Now().Unix(),
+		"online":                wsOnline.Load(),
+		"lan_port":              lanBoundPort.Load(),
+		"lan_ip":                lanIPStr,
+		"device_id":             devIDStr,
+		"signal_server":         sigStr,
+		"antigravity_installed": findAntigravityBinary() != "",
+		"in_session":            inSession,
+		"paused":                isAgentPaused(),
+		"codec":                 codec,
+		"version":               agentVersion,
+		"name":                  name,
+		"battery":               pct,
+		"charging":              charging,
+		"updated_at":            time.Now().Unix(),
 	}
 	b, err := json.Marshal(st)
 	if err != nil {
@@ -1649,8 +1717,156 @@ func sessionIDMatches(sessID, msgID string) bool {
 	return msgID == "" || sessID == "" || sessID == msgID
 }
 
-func runLoop(serverHTTP, pass, deviceID, deviceName, helperPath string, holder *sessionHolder, bridge *wsBridge, stopApp <-chan struct{}) error {
-	iceServers, wsToken, iceRefreshAt, err := fetchICEServers(serverHTTP, pass, deviceID)
+func handleIncomingSignal(
+	msg SignalMessage,
+	deviceName, helperPath string,
+	holder *sessionHolder,
+	sendSignal func(SignalMessage),
+	getFreshICE func(bool) []webrtc.ICEServer,
+) {
+	onSessionClosed := func(closedSess *ActiveSession) {
+		holder.mu.Lock()
+		cleared := false
+		if holder.cur == closedSess {
+			holder.cur = nil
+			cleared = true
+		}
+		holder.mu.Unlock()
+		if cleared {
+			go writeStatusFile(holder, deviceName)
+		}
+	}
+
+	switch msg.Type {
+	case "input_fallback":
+		holder.mu.Lock()
+		s := holder.cur
+		holder.mu.Unlock()
+		if s != nil && s.controllerID == msg.FromID && sessionIDMatches(s.sessionID, msg.SessionID) && !s.isClosed() && len(msg.Payload) > 0 {
+			s.handleInputMessage(msg.Payload)
+		}
+
+	case "offer":
+		if isAgentPaused() {
+			errPayload, _ := json.Marshal(map[string]string{"error": "被控端已暂停连接（可在 Mac 菜单栏恢复）"})
+			sendSignal(SignalMessage{Type: "error", TargetID: msg.FromID, SessionID: msg.SessionID, Payload: errPayload})
+			return
+		}
+		var offer webrtc.SessionDescription
+		if err := json.Unmarshal(msg.Payload, &offer); err != nil {
+			return
+		}
+		offer.SDP = stripBlockedCandidatesFromSDP(offer.SDP)
+
+		// Seamless ICE Restart path: keep capture-helper and current screen mode intact when same controller switches Wi-Fi <-> 5G
+		holder.mu.Lock()
+		if msg.IceRestart {
+			cur := holder.cur
+			holder.mu.Unlock()
+			if cur != nil && cur.controllerID == msg.FromID && sessionIDMatches(cur.sessionID, msg.SessionID) && !cur.isClosed() {
+				if err := cur.handleICERestart(offer, sendSignal); err == nil {
+					return
+				} else {
+					log.Printf("[agent] ICE restart failed (%v); notifying controller %s to rebuild cleanly", err, msg.FromID)
+				}
+			} else {
+				log.Printf("[agent] orphaned ice_restart offer from %s (no matching active session) -> sending ice_restart_rejected", msg.FromID)
+			}
+			sendSignal(SignalMessage{
+				Type:      "ice_restart_rejected",
+				TargetID:  msg.FromID,
+				SessionID: msg.SessionID,
+			})
+			return
+		}
+
+		var old *ActiveSession
+		var oldControllerID, oldSessionID string
+		if holder.cur != nil {
+			old = holder.cur
+			oldControllerID = old.controllerID
+			oldSessionID = old.sessionID
+			holder.cur = nil
+		}
+		holder.mu.Unlock()
+
+		if old != nil {
+			if oldControllerID != "" && oldControllerID != msg.FromID {
+				old.sendDataChannel([]byte(`{"type":"local_takeover","reason":"taken_over"}`))
+				sendSignal(SignalMessage{Type: "takeover", TargetID: oldControllerID, SessionID: oldSessionID})
+				time.Sleep(40 * time.Millisecond)
+			}
+			old.close()
+		}
+
+		hasHEVC := strings.Contains(strings.ToLower(offer.SDP), "h265/90000")
+		wantHEVC := (strings.EqualFold(msg.Codec, "hevc") || hasHEVC) && hasHEVC
+		if strings.EqualFold(msg.Codec, "h264") {
+			wantHEVC = false
+		}
+		freshICE := getFreshICE(true)
+		sess, err := startSession(msg.FromID, msg.SessionID, offer, msg.Portrait, wantHEVC, freshICE, helperPath, sendSignal, onSessionClosed)
+		if err != nil {
+			log.Printf("[agent] startSession error: %v", err)
+			errPayload, _ := json.Marshal(map[string]string{"error": fmt.Sprintf("启动远程画面失败: %v", err)})
+			sendSignal(SignalMessage{
+				Type:      "error",
+				TargetID:  msg.FromID,
+				SessionID: msg.SessionID,
+				Payload:   errPayload,
+			})
+			go writeStatusFile(holder, deviceName)
+		} else {
+			holder.mu.Lock()
+			if sess.isClosed() {
+				holder.mu.Unlock()
+				go writeStatusFile(holder, deviceName)
+				return
+			}
+			if holder.cur == nil {
+				holder.cur = sess
+			} else {
+				superseded := sess
+				holder.mu.Unlock()
+				superseded.close()
+				return
+			}
+			holder.mu.Unlock()
+			go writeStatusFile(holder, deviceName)
+		}
+
+	case "ice":
+		var cand webrtc.ICECandidateInit
+		if err := json.Unmarshal(msg.Payload, &cand); err != nil {
+			return
+		}
+		if isBlockedCandidateString(cand.Candidate) {
+			return
+		}
+		holder.mu.Lock()
+		s := holder.cur
+		holder.mu.Unlock()
+		if s != nil && s.controllerID == msg.FromID && s.pc != nil && sessionIDMatches(s.sessionID, msg.SessionID) {
+			_ = s.pc.AddICECandidate(cand)
+		}
+
+	case "disconnect":
+		holder.mu.Lock()
+		var toClose *ActiveSession
+		if holder.cur != nil && holder.cur.controllerID == msg.FromID && sessionIDMatches(holder.cur.sessionID, msg.SessionID) {
+			toClose = holder.cur
+			holder.cur = nil
+		}
+		holder.mu.Unlock()
+		if toClose != nil {
+			toClose.close()
+			go writeStatusFile(holder, deviceName)
+		}
+	}
+}
+
+func runLoop(serverHTTP, pass, deviceID, deviceName, helperPath, pairPassHash string, publicMode bool, holder *sessionHolder, bridge *wsBridge, stopApp <-chan struct{}) error {
+	iceServers, wsToken, iceRefreshAt, err := fetchICEServers(serverHTTP, pass, deviceID, pairPassHash, publicMode)
 	if err != nil {
 		return fmt.Errorf("fetch ICE: %w", err)
 	}
@@ -1675,7 +1891,7 @@ func runLoop(serverHTTP, pass, deviceID, deviceName, helperPath string, holder *
 				if !iceRefreshing {
 					iceRefreshing = true
 					go func() {
-						fresh, _, nextExp, ferr := fetchICEServers(serverHTTP, pass, deviceID)
+						fresh, _, nextExp, ferr := fetchICEServers(serverHTTP, pass, deviceID, pairPassHash, publicMode)
 						iceMu.Lock()
 						if ferr == nil && len(fresh) > 0 {
 							iceServers = fresh
@@ -1700,7 +1916,7 @@ func runLoop(serverHTTP, pass, deviceID, deviceName, helperPath string, holder *
 			iceRefreshing = true
 			iceMu.Unlock()
 
-			fresh, _, nextExp, ferr := fetchICEServers(serverHTTP, pass, deviceID)
+			fresh, _, nextExp, ferr := fetchICEServers(serverHTTP, pass, deviceID, pairPassHash, publicMode)
 
 			iceMu.Lock()
 			if ferr == nil && len(fresh) > 0 {
@@ -1736,10 +1952,18 @@ func runLoop(serverHTTP, pass, deviceID, deviceName, helperPath string, holder *
 		url.QueryEscape(deviceName),
 		url.QueryEscape(runtime.GOOS),
 	)
-	if wsToken != "" {
-		wsHeaders.Set("X-Remote-Token", wsToken)
-	} else {
-		wsHeaders.Set("X-Remote-Pass", pass)
+	if publicMode {
+		wsURL += "&public=1"
+	}
+	if pairPassHash != "" {
+		wsHeaders.Set("X-Pair-Pass-Hash", pairPassHash)
+	}
+	if !publicMode {
+		if wsToken != "" {
+			wsHeaders.Set("X-Remote-Token", wsToken)
+		} else {
+			wsHeaders.Set("X-Remote-Pass", pass)
+		}
 	}
 
 	dialer := *websocket.DefaultDialer
@@ -1778,19 +2002,6 @@ func runLoop(serverHTTP, pass, deviceID, deviceName, helperPath string, holder *
 	}
 	bridgeGen := bridge.set(sendWS)
 	defer bridge.clear(bridgeGen)
-
-	onSessionClosed := func(closedSess *ActiveSession) {
-		holder.mu.Lock()
-		cleared := false
-		if holder.cur == closedSess {
-			holder.cur = nil
-			cleared = true
-		}
-		holder.mu.Unlock()
-		if cleared {
-			go writeStatusFile(holder, deviceName)
-		}
-	}
 
 	// Close WS immediately if app is shutting down
 	stopLoop := make(chan struct{})
@@ -1858,135 +2069,7 @@ func runLoop(serverHTTP, pass, deviceID, deviceName, helperPath string, holder *
 	}()
 
 	handleSignal := func(msg SignalMessage) {
-		switch msg.Type {
-		case "input_fallback":
-			holder.mu.Lock()
-			s := holder.cur
-			holder.mu.Unlock()
-			if s != nil && s.controllerID == msg.FromID && sessionIDMatches(s.sessionID, msg.SessionID) && !s.isClosed() && len(msg.Payload) > 0 {
-				s.handleInputMessage(msg.Payload)
-			}
-
-		case "offer":
-			if isAgentPaused() {
-				errPayload, _ := json.Marshal(map[string]string{"error": "被控端已暂停连接（可在 Mac 菜单栏恢复）"})
-				sendWS(SignalMessage{Type: "error", TargetID: msg.FromID, SessionID: msg.SessionID, Payload: errPayload})
-				return
-			}
-			var offer webrtc.SessionDescription
-			if err := json.Unmarshal(msg.Payload, &offer); err != nil {
-				return
-			}
-			offer.SDP = stripBlockedCandidatesFromSDP(offer.SDP)
-
-			// Seamless ICE Restart path: keep capture-helper and current screen mode intact when same controller switches Wi-Fi <-> 5G
-			holder.mu.Lock()
-			if msg.IceRestart {
-				cur := holder.cur
-				holder.mu.Unlock()
-				if cur != nil && cur.controllerID == msg.FromID && sessionIDMatches(cur.sessionID, msg.SessionID) && !cur.isClosed() {
-					if err := cur.handleICERestart(offer, bridge.send); err == nil {
-						return
-					} else {
-						log.Printf("[agent] ICE restart failed (%v); notifying controller %s to rebuild cleanly", err, msg.FromID)
-					}
-				} else {
-					log.Printf("[agent] orphaned ice_restart offer from %s (no matching active session) -> sending ice_restart_rejected", msg.FromID)
-				}
-				sendWS(SignalMessage{
-					Type:      "ice_restart_rejected",
-					TargetID:  msg.FromID,
-					SessionID: msg.SessionID,
-				})
-				return
-			}
-
-			var old *ActiveSession
-			var oldControllerID, oldSessionID string
-			if holder.cur != nil {
-				old = holder.cur
-				oldControllerID = old.controllerID
-				oldSessionID = old.sessionID
-				holder.cur = nil
-			}
-			holder.mu.Unlock()
-
-			if old != nil {
-				if oldControllerID != "" && oldControllerID != msg.FromID {
-					// Gracefully notify previous controller so it stops auto-reconnecting (zero ping-pong!)
-					old.sendDataChannel([]byte(`{"type":"local_takeover","reason":"taken_over"}`))
-					sendWS(SignalMessage{Type: "takeover", TargetID: oldControllerID, SessionID: oldSessionID})
-					time.Sleep(40 * time.Millisecond)
-				}
-				old.close()
-			}
-
-			hasHEVC := strings.Contains(strings.ToLower(offer.SDP), "h265/90000")
-			wantHEVC := (strings.EqualFold(msg.Codec, "hevc") || hasHEVC) && hasHEVC
-			if strings.EqualFold(msg.Codec, "h264") {
-				wantHEVC = false
-			}
-			// Never hold holder.mu across HTTP fetch or WebRTC startSession (prevents re-entrant deadlock on startSession failure!)
-			freshICE := getFreshICE(true)
-			sess, err := startSession(msg.FromID, msg.SessionID, offer, msg.Portrait, wantHEVC, freshICE, helperPath, bridge.send, onSessionClosed)
-			if err != nil {
-				log.Printf("[agent] startSession error: %v", err)
-				errPayload, _ := json.Marshal(map[string]string{"error": fmt.Sprintf("启动远程画面失败: %v", err)})
-				sendWS(SignalMessage{
-					Type:      "error",
-					TargetID:  msg.FromID,
-					SessionID: msg.SessionID,
-					Payload:   errPayload,
-				})
-				go writeStatusFile(holder, deviceName)
-			} else {
-				holder.mu.Lock()
-				if sess.isClosed() {
-					holder.mu.Unlock()
-					go writeStatusFile(holder, deviceName)
-					return
-				}
-				if holder.cur == nil {
-					holder.cur = sess
-				} else {
-					// Another offer raced in while startSession was initializing; close this superseded session outside lock
-					superseded := sess
-					holder.mu.Unlock()
-					superseded.close()
-					return
-				}
-				holder.mu.Unlock()
-				go writeStatusFile(holder, deviceName)
-			}
-
-		case "ice":
-			var cand webrtc.ICECandidateInit
-			if err := json.Unmarshal(msg.Payload, &cand); err != nil {
-				return
-			}
-			if isBlockedCandidateString(cand.Candidate) {
-				return
-			}
-			holder.mu.Lock()
-			s := holder.cur
-			holder.mu.Unlock()
-			if s != nil && s.controllerID == msg.FromID && s.pc != nil && sessionIDMatches(s.sessionID, msg.SessionID) {
-				_ = s.pc.AddICECandidate(cand)
-			}
-
-		case "disconnect":
-			holder.mu.Lock()
-			var toClose *ActiveSession
-			if holder.cur != nil && holder.cur.controllerID == msg.FromID && sessionIDMatches(holder.cur.sessionID, msg.SessionID) {
-				toClose = holder.cur
-				holder.cur = nil
-			}
-			holder.mu.Unlock()
-			if toClose != nil {
-				toClose.close()
-				go writeStatusFile(holder, deviceName)
-			}
-		}
+		handleIncomingSignal(msg, deviceName, helperPath, holder, bridge.send, getFreshICE)
 	}
 
 	// Single serialized worker so signaling read loop NEVER blocks on offer/close/HTTP and always answers WS Ping in <1ms

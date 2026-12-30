@@ -10,6 +10,7 @@ struct NativeRemoteWorkspace: View {
     var biometryLabel: String = "Face ID"
     var onOpenSettings: () -> Void
     var onLock: () -> Void
+    var onOpenQuickPair: (() -> Void)? = nil
 
     @State private var keyboardOpen: Bool = false
     @State private var dockCollapsed: Bool = false
@@ -237,6 +238,21 @@ struct NativeRemoteWorkspace: View {
                     Spacer()
 
                     HStack(spacing: 8) {
+                        if let onPair = onOpenQuickPair {
+                            Button {
+                                HapticManager.trigger("light")
+                                onPair()
+                            } label: {
+                                Image(systemName: "qrcode.viewfinder")
+                                    .font(.system(size: 15.5, weight: .semibold))
+                                    .foregroundColor(accent)
+                                    .frame(width: 34, height: 34)
+                                    .background(Color.white.opacity(0.9), in: Circle())
+                                    .overlay(Circle().stroke(accent.opacity(0.22), lineWidth: 0.8))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
                         Button {
                             HapticManager.trigger("light")
                             showTipsSheet = true

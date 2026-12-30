@@ -266,6 +266,7 @@ final class NativeRemoteClient: NSObject, ObservableObject {
     private var wsTask: URLSessionWebSocketTask?
     private var wsToken: String = ""
     private var wsTokenExpiresAt: Date = .distantPast
+    @Published var activePairedDeviceID: String = UserDefaults.standard.string(forKey: "myremote_paired_device_id") ?? ""
     private var wsPingTask: Task<Void, Never>?
     private var wsReconnectTask: Task<Void, Never>?
     private var wsReconnectScheduledForTask: ObjectIdentifier?
@@ -535,6 +536,10 @@ final class NativeRemoteClient: NSObject, ObservableObject {
         let stale = now.timeIntervalSince(iceFetchedAt) > 12 * 3600
         guard force || iceServers.isEmpty || expiringSoon || stale else { return true }
 
+        if !activePairedDeviceID.isEmpty {
+            return await requestPairAuth(baseURL: base, deviceID: activePairedDeviceID, password: savedPassword, updateErrors: false)
+        }
+
         guard let url = URL(string: base.appendingPathComponent("api/ice").absoluteString) else { return false }
         var req = URLRequest(url: url, timeoutInterval: 10)
         req.setValue(savedPassword, forHTTPHeaderField: "X-Remote-Pass")
@@ -546,6 +551,91 @@ final class NativeRemoteClient: NSObject, ObservableObject {
             }
         } catch {}
         return !iceServers.isEmpty
+    }
+
+    private func requestPairAuth(baseURL base: URL, deviceID: String, password: String, updateErrors: Bool) async -> Bool {
+        let cleanID = deviceID.filter { !$0.isWhitespace && $0 != "-" }
+        let trimmedPass = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPass.isEmpty else {
+            if updateErrors { authError = "请输入配对密码" }
+            return false
+        }
+        guard let url = URL(string: base.appendingPathComponent("api/pair/auth").absoluteString) else { return false }
+        var req = URLRequest(url: url, timeoutInterval: 8)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let payload: [String: String] = ["device_id": cleanID, "password": trimmedPass]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 429 {
+                if updateErrors { authError = "尝试次数过多，请 1 分钟后再试" }
+                return false
+            }
+            if code == 404 {
+                if updateErrors { authError = "未找到在线的该 Mac（请确认电脑已打开声控远程被控端）" }
+                return false
+            }
+            if code != 200 {
+                if updateErrors { authError = "配对密码错误（\(code)），请核对 Mac 屏幕上的密码" }
+                return false
+            }
+            parseICEServers(from: data)
+            if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let returnedID = json["device_id"] as? String, !returnedID.isEmpty {
+                activePairedDeviceID = returnedID
+            } else {
+                activePairedDeviceID = cleanID.isEmpty ? "lan-mac" : cleanID
+            }
+            UserDefaults.standard.set(activePairedDeviceID, forKey: "myremote_paired_device_id")
+            return true
+        } catch {
+            if updateErrors { authError = "无法连接到 Mac：\(error.localizedDescription)" }
+            return false
+        }
+    }
+
+    func authenticateWithPairCode(baseURL base: URL, deviceID: String, password: String) async -> Bool {
+        configure(baseURL: base)
+        let trimmed = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ok = await requestPairAuth(baseURL: base, deviceID: deviceID, password: trimmed, updateErrors: true)
+        guard ok else {
+            needsAuth = true
+            return false
+        }
+        savedPassword = trimmed
+        authError = ""
+        needsAuth = false
+        connectSignaling()
+        return true
+    }
+
+    /// Tries local LAN endpoint first (fast 0.8s health probe -> 0-server direct), then falls back to cloud public signaling (5G P2P).
+    func connectSmartPairing(lanURL: URL?, cloudURL: URL?, deviceID: String, password: String) async -> URL? {
+        if let lan = lanURL {
+            let healthURL = lan.appendingPathComponent("api/health")
+            var probe = URLRequest(url: healthURL, timeoutInterval: 0.9)
+            probe.cachePolicy = .reloadIgnoringLocalCacheData
+            if let (_, resp) = try? await URLSession.shared.data(for: probe),
+               (resp as? HTTPURLResponse)?.statusCode == 200 {
+                if await authenticateWithPairCode(baseURL: lan, deviceID: deviceID, password: password) {
+                    return lan
+                }
+            }
+        }
+        if let cloud = cloudURL {
+            if await authenticateWithPairCode(baseURL: cloud, deviceID: deviceID, password: password) {
+                return cloud
+            }
+        }
+        if let lan = lanURL, cloudURL == nil {
+            if await authenticateWithPairCode(baseURL: lan, deviceID: deviceID, password: password) {
+                return lan
+            }
+        }
+        return nil
     }
 
     func authenticateAndConnect(password: String) async -> Bool {
@@ -573,6 +663,8 @@ final class NativeRemoteClient: NSObject, ObservableObject {
                 return false
             }
             parseICEServers(from: data)
+            activePairedDeviceID = ""
+            UserDefaults.standard.removeObject(forKey: "myremote_paired_device_id")
             savedPassword = trimmed
             authError = ""
             needsAuth = false
@@ -589,6 +681,8 @@ final class NativeRemoteClient: NSObject, ObservableObject {
         savedPassword = ""
         wsToken = ""
         wsTokenExpiresAt = .distantPast
+        activePairedDeviceID = ""
+        UserDefaults.standard.removeObject(forKey: "myremote_paired_device_id")
         wsTask?.cancel(with: .normalClosure, reason: nil)
         wsTask = nil
         wsSession?.invalidateAndCancel()
