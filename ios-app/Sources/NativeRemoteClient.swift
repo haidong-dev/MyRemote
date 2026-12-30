@@ -229,6 +229,8 @@ final class NativeRemoteClient: NSObject, ObservableObject {
     @Published var aiClickPoint: CGPoint? = nil
     @Published var aiClickCropped: Bool = false
     @Published var aiClickToken: Int = 0
+    @Published var lastVoiceAnnouncementToken: Int = 0
+    @Published var lastVoiceAnnouncementText: String = ""
     @Published var aiStartedAt: Date? = nil
     @Published var aiRecentCommands: [String] = UserDefaults.standard.stringArray(forKey: "myremote_ai_recent_cmds_v1") ?? []
     @Published var aiTaskHistory: [AIOperatorTaskRecord] = []
@@ -612,7 +614,6 @@ final class NativeRemoteClient: NSObject, ObservableObject {
         return true
     }
 
-    /// Tries local LAN endpoint first (fast 0.8s health probe -> 0-server direct), then falls back to cloud public signaling (5G P2P).
     func connectSmartPairing(lanURL: URL?, cloudURL: URL?, deviceID: String, password: String) async -> URL? {
         if let lan = lanURL {
             let healthURL = lan.appendingPathComponent("api/health")
@@ -2278,6 +2279,44 @@ final class NativeRemoteClient: NSObject, ObservableObject {
         ])
     }
 
+    /// Skydive-style mid-task interrupt & steer: injects a live voice/text correction without restarting from scratch.
+    func sendAISteer(_ rawText: String) {
+        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        guard isAIRunningOrPending else {
+            sendAICommand(text)
+            return
+        }
+        guard isConnected, dc?.readyState == .open else {
+            HapticManager.trigger("warning")
+            showToast("远程连接尚未就绪")
+            return
+        }
+        aiAutoDismissTask?.cancel()
+        aiStatusMessage = "收到插话纠偏：\(text)"
+        recordRecentAICommand(text)
+
+        if let idx = aiTaskHistory.lastIndex(where: { $0.id == aiActiveTaskID || $0.state == "running" || $0.state == "confirm" }) {
+            aiTaskHistory[idx].steps.append(
+                AIOperatorStepItem(
+                    id: "\(aiActiveTaskID)_steer_\(Int(Date().timeIntervalSince1970 * 1000))",
+                    step: max(1, aiStep),
+                    action: "steer",
+                    status: "你插话纠偏：\(text)",
+                    thought: "已实时注入当前任务，AI 正在立即转向…",
+                    state: "running",
+                    timestamp: Date()
+                )
+            )
+        }
+
+        HapticManager.trigger("medium")
+        sendInput([
+            "type": "ai_steer",
+            "text": text
+        ])
+    }
+
     private func recordRecentAICommand(_ text: String) {
         var list = aiRecentCommands.filter { $0 != text }
         list.insert(text, at: 0)
@@ -2488,12 +2527,22 @@ final class NativeRemoteClient: NSObject, ObservableObject {
         switch state {
         case "confirm":
             HapticManager.trigger("warning")
+            let alertSpeak = riskReason.isEmpty ? "需要你确认是否继续执行" : "需要你确认：\(riskReason)"
+            lastVoiceAnnouncementText = alertSpeak
+            lastVoiceAnnouncementToken &+= 1
         case "done":
             HapticManager.trigger("success")
+            let doneSpeak = message.isEmpty ? "已完成" : message
+            lastVoiceAnnouncementText = doneSpeak
+            lastVoiceAnnouncementToken &+= 1
             scheduleAIAutoDismiss(after: aiResultDetail.count > 48 ? 10.0 : 4.5)
         case "cancelled":
             scheduleAIAutoDismiss(after: 2.5)
         case "error":
+            if !message.isEmpty {
+                lastVoiceAnnouncementText = message
+                lastVoiceAnnouncementToken &+= 1
+            }
             HapticManager.trigger("warning")
             scheduleAIAutoDismiss(after: 6.0)
         default:

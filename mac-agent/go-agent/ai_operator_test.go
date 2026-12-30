@@ -132,7 +132,7 @@ func TestAIOperatorLiveVisionDecision(t *testing.T) {
 		FrontApp:    "Finder",
 		RunningApps: []string{"Finder", "WeChat", "Google Chrome"},
 	}
-	dec, model, err := op.queryVisionDecision(ctx, eps, "打开备忘录", snap, nil, 1, 0, "")
+	dec, model, err := op.queryVisionDecision(ctx, eps, "打开备忘录", snap, nil, 1, 0, "", "")
 	if err != nil {
 		t.Fatalf("live vision decision failed: %v", err)
 	}
@@ -140,4 +140,25 @@ func TestAIOperatorLiveVisionDecision(t *testing.T) {
 	if dec.Action != "open_app" {
 		t.Fatalf("expected open_app for '打开备忘录', got %q", dec.Action)
 	}
+}
+
+func TestAIOperatorSteerQueue(t *testing.T) {
+	op := newAIOperator(nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	op.mu.Lock()
+	op.activeTaskID = "t1"
+	op.activeEngine = "gui"
+	op.cancelFn = cancel
+	op.mu.Unlock()
+
+	op.steer("别点那个，点右边第二个")
+	steers := op.drainSteers()
+	if len(steers) != 1 || steers[0] != "别点那个，点右边第二个" {
+		t.Fatalf("unexpected steers: %+v", steers)
+	}
+	if again := op.drainSteers(); len(again) != 0 {
+		t.Fatalf("expected empty steer queue after drain, got %+v", again)
+	}
+	_ = ctx
 }

@@ -29,20 +29,28 @@ const (
 	agyExecTimeout         = 5 * time.Minute
 )
 
+type aiUIElement struct {
+	Role  string `json:"role"`
+	Label string `json:"label"`
+	NX    int    `json:"nx"`
+	NY    int    `json:"ny"`
+}
+
 type aiSnapshotResp struct {
-	Type            string   `json:"type"`
-	ReqID           string   `json:"req_id"`
-	ImageB64        string   `json:"image_b64"`
-	Width           int      `json:"width"`
-	Height          int      `json:"height"`
-	LogicalWidth    int      `json:"logical_width"`
-	LogicalHeight   int      `json:"logical_height"`
-	FrontApp        string   `json:"front_app"`
-	RunningApps     []string `json:"running_apps"`
-	IsPortraitSlice bool     `json:"is_portrait_slice"`
-	Cropped         bool     `json:"cropped"`
-	Locked          bool     `json:"locked"`
-	Error           string   `json:"error"`
+	Type            string        `json:"type"`
+	ReqID           string        `json:"req_id"`
+	ImageB64        string        `json:"image_b64"`
+	Width           int           `json:"width"`
+	Height          int           `json:"height"`
+	LogicalWidth    int           `json:"logical_width"`
+	LogicalHeight   int           `json:"logical_height"`
+	FrontApp        string        `json:"front_app"`
+	RunningApps     []string      `json:"running_apps"`
+	UIElements      []aiUIElement `json:"ui_elements,omitempty"`
+	IsPortraitSlice bool          `json:"is_portrait_slice"`
+	Cropped         bool          `json:"cropped"`
+	Locked          bool          `json:"locked"`
+	Error           string        `json:"error"`
 }
 
 type aiModelDecision struct {
@@ -78,22 +86,88 @@ type aiVisionEndpoint struct {
 type aiOperator struct {
 	sess *ActiveSession
 
-	mu              sync.Mutex
-	activeTaskID    string
-	activeEngine    string // "gui" | "antigravity"
-	cancelFn        context.CancelFunc
-	pendingSnapMu   sync.Mutex
-	pendingSnaps    map[string]chan aiSnapshotResp
-	pendingConfirm  map[string]chan bool
-	httpClient      *http.Client
+	mu                sync.Mutex
+	activeTaskID      string
+	activeEngine      string // "gui" | "antigravity"
+	activeInstruction string
+	cancelFn          context.CancelFunc
+	steerQueue        []string
+	steerCh           chan struct{}
+	pendingSnapMu     sync.Mutex
+	pendingSnaps      map[string]chan aiSnapshotResp
+	pendingConfirm    map[string]chan bool
+	httpClient        *http.Client
 }
 
 func newAIOperator(sess *ActiveSession) *aiOperator {
 	return &aiOperator{
 		sess:           sess,
+		steerCh:        make(chan struct{}, 1),
 		pendingSnaps:   make(map[string]chan aiSnapshotResp),
 		pendingConfirm: make(map[string]chan bool),
 		httpClient:     &http.Client{Timeout: aiModelRequestTimeout},
+	}
+}
+
+// steer injects a real-time mid-task voice/text correction (Skydive-style interrupt & steer).
+func (op *aiOperator) steer(instruction string) {
+	instruction = strings.TrimSpace(instruction)
+	if instruction == "" {
+		return
+	}
+	op.mu.Lock()
+	running := op.cancelFn != nil
+	engine := op.activeEngine
+	taskID := op.activeTaskID
+	origInstruction := op.activeInstruction
+	if running && engine == "gui" {
+		op.steerQueue = append(op.steerQueue, instruction)
+		select {
+		case op.steerCh <- struct{}{}:
+		default:
+		}
+		op.mu.Unlock()
+		log.Printf("[ai-op] steer-gui task=%s steer=%q", taskID, instruction)
+		op.emitStatusEx(taskID, "running", 0, aiMaxStepsDefault, "收到插话纠偏："+instruction, "steer", nil, nil, false, "", "", "gui", "", "已收到你的实时插话，下一步立即按新方向转向，无需重来。")
+		return
+	}
+	op.mu.Unlock()
+
+	if running && engine == "antigravity" {
+		merged := fmt.Sprintf("原任务：%s\n用户执行中实时插话纠偏（请以最新方向为准继续完成）：%s", origInstruction, instruction)
+		log.Printf("[ai-op] steer-antigravity task=%s steer=%q", taskID, instruction)
+		op.start("", merged)
+		return
+	}
+
+	op.start("", instruction)
+}
+
+func (op *aiOperator) drainSteers() []string {
+	op.mu.Lock()
+	defer op.mu.Unlock()
+	if len(op.steerQueue) == 0 {
+		return nil
+	}
+	out := make([]string, len(op.steerQueue))
+	copy(out, op.steerQueue)
+	op.steerQueue = nil
+	return out
+}
+
+func (op *aiOperator) sleepCtxOrSteer(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-op.steerCh:
+		return true
+	case <-t.C:
+		return true
 	}
 }
 
@@ -191,6 +265,8 @@ func (op *aiOperator) start(taskID, instruction string) {
 	op.mu.Lock()
 	op.activeTaskID = taskID
 	op.activeEngine = "gui"
+	op.activeInstruction = instruction
+	op.steerQueue = nil
 	op.cancelFn = cancel
 	op.mu.Unlock()
 
@@ -353,6 +429,7 @@ func (op *aiOperator) runLoop(ctx context.Context, taskID, instruction string) {
 
 	var history []string
 	var lastImgHash string
+	latestSteer := ""
 	stagnantCount := 0
 	consecutiveWaits := 0
 	openAppCount := make(map[string]int)
@@ -361,6 +438,15 @@ func (op *aiOperator) runLoop(ctx context.Context, taskID, instruction string) {
 	for step := 1; step <= aiMaxStepsDefault; step++ {
 		if ctx.Err() != nil {
 			return
+		}
+		if steers := op.drainSteers(); len(steers) > 0 {
+			for _, st := range steers {
+				history = append(history, fmt.Sprintf("用户中途插话纠偏（最高优先级）: %s", st))
+				latestSteer = st
+			}
+			pureOpenIntent = false
+			stagnantCount = 0
+			consecutiveWaits = 0
 		}
 
 		// Step-1 fast-path for browser search (e.g. "查一下杭州明天天气"): execute immediately without waiting for initial screenshot!
@@ -431,7 +517,7 @@ func (op *aiOperator) runLoop(ctx context.Context, taskID, instruction string) {
 			}
 		}
 
-		dec, usedModel, err := op.queryVisionDecision(ctx, ordered, instruction, snap, history, step, stagnantCount, bounceWarning)
+		dec, usedModel, err := op.queryVisionDecision(ctx, ordered, instruction, snap, history, step, stagnantCount, bounceWarning, latestSteer)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -563,7 +649,7 @@ func (op *aiOperator) runLoop(ctx context.Context, taskID, instruction string) {
 			waitDur = 380 * time.Millisecond
 		}
 		if waitDur > 0 {
-			if !sleepCtx(ctx, waitDur) {
+			if !op.sleepCtxOrSteer(ctx, waitDur) {
 				return
 			}
 		}
@@ -1246,6 +1332,7 @@ func (op *aiOperator) executeAction(ctx context.Context, dec aiModelDecision, sn
 			"full_screen": fullScreen,
 			"button":      btn,
 			"clicks":      clicks,
+			"label":       strings.TrimSpace(dec.Status),
 		})
 		op.sess.sendHelper(b)
 		return fmt.Sprintf("点击 (%.0f, %.0f)", *dec.X, *dec.Y), nil
@@ -1291,6 +1378,7 @@ func (op *aiOperator) executeAction(ctx context.Context, dec aiModelDecision, sn
 			"text":        dec.Text,
 			"enter":       dec.Enter,
 			"full_screen": fullScreen,
+			"label":       strings.TrimSpace(dec.Status),
 		}
 		clickedStr := ""
 		if shouldClickBeforeType(dec) {
@@ -1418,6 +1506,7 @@ func (op *aiOperator) queryVisionDecision(
 	step int,
 	stagnantCount int,
 	bounceWarning string,
+	latestSteer string,
 ) (aiModelDecision, string, error) {
 	viewDesc := "当前 Mac 主屏幕的完整画面"
 	if snap.Cropped {
@@ -1460,12 +1549,25 @@ func (op *aiOperator) queryVisionDecision(
 
 	var userText strings.Builder
 	userText.WriteString(fmt.Sprintf("【用户指令】%s\n", instruction))
+	if strings.TrimSpace(latestSteer) != "" {
+		userText.WriteString(fmt.Sprintf("【用户刚插话纠偏（最高优先级，必须立刻按此新方向执行）】%s\n", strings.TrimSpace(latestSteer)))
+	}
 	userText.WriteString(fmt.Sprintf("【当前进度】第 %d / %d 步\n", step, aiMaxStepsDefault))
 	if snap.FrontApp != "" {
 		userText.WriteString(fmt.Sprintf("【当前前台应用】%s\n", snap.FrontApp))
 	}
 	if len(snap.RunningApps) > 0 {
 		userText.WriteString(fmt.Sprintf("【已运行应用】%s\n", strings.Join(snap.RunningApps, "、")))
+	}
+	if len(snap.UIElements) > 0 {
+		userText.WriteString("【前台可交互控件精确坐标（0-1000，点击按钮或输入框时优先直接采用以下精确坐标）】\n")
+		limit := len(snap.UIElements)
+		if limit > 35 {
+			limit = 35
+		}
+		for _, el := range snap.UIElements[:limit] {
+			userText.WriteString(fmt.Sprintf("- [%s] %q -> (%d, %d)\n", el.Role, el.Label, el.NX, el.NY))
+		}
 	}
 	if len(history) > 0 {
 		start := 0

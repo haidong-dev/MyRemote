@@ -1233,6 +1233,11 @@ func (s *ActiveSession) handleInputMessage(raw []byte) {
 					s.aiOp.start(ctrl.ID, ctrl.Text)
 				}
 				return
+			case "ai_steer":
+				if s.aiOp != nil {
+					s.aiOp.steer(ctrl.Text)
+				}
+				return
 			case "ai_cancel":
 				if s.aiOp != nil {
 					s.aiOp.cancel("已停止 AI 操控")

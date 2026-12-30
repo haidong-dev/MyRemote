@@ -28,6 +28,10 @@ struct NativeRemoteWorkspace: View {
     @State private var showAIDetailSheet: Bool = false
     @State private var pendingQuickCommand: String? = nil
     @FocusState private var voiceInputFocused: Bool
+    @StateObject private var voiceSpeech = VoiceSpeechController()
+    @State private var isPressingVoiceButton: Bool = false
+    @State private var holdCancelArmed: Bool = false
+    @State private var holdRecordWorkItem: DispatchWorkItem? = nil
 
     private let accent = Color(red: 37/255, green: 99/255, blue: 235/255)
 
@@ -62,6 +66,11 @@ struct NativeRemoteWorkspace: View {
         .onChange(of: client.keyboardRequestedToken) { _ in
             if client.isSessionActive && !client.isLocalTakeover && !showVoiceCommandBar && !client.isAIRunningOrPending && isManualControlMode {
                 keyboardOpen = true
+            }
+        }
+        .onChange(of: client.lastVoiceAnnouncementToken) { _ in
+            if client.isSessionActive && !client.lastVoiceAnnouncementText.isEmpty {
+                voiceSpeech.speakResult(client.lastVoiceAnnouncementText)
             }
         }
         .onChange(of: client.isSessionActive) { active in
@@ -160,8 +169,8 @@ struct NativeRemoteWorkspace: View {
         .sheet(isPresented: $showTipsSheet) {
             NavigationStack {
                 VStack(alignment: .leading, spacing: 14) {
-                    heroTip(key: "语音指令", text: "点底部主按钮唤起输入法语音，说一句话自动操作 Mac")
-                    heroTip(key: "反重力", text: "文件、代码、脚本与深度任务自动派给本机谷歌反重力执行")
+                    heroTip(key: "按住说话", text: "按住底部语音按钮直接说话松手即发；AI 执行中按住说话可随时「插话纠偏」")
+                    heroTip(key: "反重力", text: "文件、代码、脚本与深度任务自动派给本机谷歌反重力执行，界面点击支持控件树精准加速")
                     heroTip(key: "手动模式", text: "点右下角低调「手动」入口，随时展开应用、相册与抽屉")
                     heroTip(key: "单指滑", text: "上下左右滚动页面，碰屏幕随时接管 AI 视觉操作")
                     heroTip(key: "长按", text: "松手弹出右键菜单，按住拖动即划选复制")
@@ -923,6 +932,19 @@ struct NativeRemoteWorkspace: View {
 
                     Spacer()
 
+                    Button {
+                        HapticManager.trigger("light")
+                        voiceSpeech.voiceReplyEnabled.toggle()
+                        client.showToast(voiceSpeech.voiceReplyEnabled ? "已开启语音播报结果" : "已关闭语音播报")
+                    } label: {
+                        Image(systemName: voiceSpeech.voiceReplyEnabled ? "speaker.wave.2.fill" : "speaker.slash")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundColor(voiceSpeech.voiceReplyEnabled ? Color(red: 56/255, green: 189/255, blue: 248/255) : Color(red: 148/255, green: 163/255, blue: 184/255))
+                            .frame(width: 34, height: 34)
+                            .background(Color.white.opacity(0.06), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+
                     if !client.aiTaskHistory.isEmpty {
                         Button {
                             HapticManager.trigger("light")
@@ -1397,71 +1419,80 @@ struct NativeRemoteWorkspace: View {
         )
     }
 
-    /// Default Command-First Remote Entry Bar:
-    /// Strictly 2 entries — (1) Prominent Voice/Text Command primary CTA, (2) Subtle low-key Manual entry beside it.
+    /// Default Command-First Remote Entry Bar (Skydive-style Hold-to-Talk + Mid-Task Interrupt & Steer):
+    /// Strictly 2 entries — (1) Prominent Voice primary CTA (Hold to speak / Steer mid-task, Tap for keyboard),
+    /// (2) Subtle low-key Manual entry beside it.
     private var commandFirstBottomBar: some View {
-        HStack(spacing: 10) {
-            // 1. Prominent Primary Entry: Voice / Text AI Command
-            Button {
-                HapticManager.trigger("medium")
-                keyboardOpen = false
-                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
-                    showVoiceCommandBar = true
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    voiceInputFocused = true
-                }
-            } label: {
+        let isRunning = client.aiState == "running"
+        let isRecording = voiceSpeech.isListening || isPressingVoiceButton
+        return VStack(spacing: 10) {
+            if voiceSpeech.isListening {
+                liveHoldToTalkHUD(isSteer: isRunning)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            HStack(spacing: 10) {
+                // 1. Prominent Primary Entry: Hold to Speak (or Interrupt & Steer mid-task) / Tap to Type
                 HStack(spacing: 10) {
                     ZStack {
                         Circle()
-                            .fill(Color.white.opacity(0.18))
-                            .frame(width: 30, height: 30)
-                        if client.aiState == "running" {
+                            .fill(Color.white.opacity(isRecording ? 0.28 : 0.18))
+                            .frame(width: 32, height: 32)
+                        if voiceSpeech.isListening {
+                            Image(systemName: holdCancelArmed ? "xmark" : "waveform")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundColor(.white)
+                        } else if isRunning {
                             ProgressView()
                                 .scaleEffect(0.75)
                                 .tint(.white)
                         } else {
                             Image(systemName: "mic.fill")
-                                .font(.system(size: 14, weight: .bold))
+                                .font(.system(size: 14.5, weight: .bold))
                                 .foregroundColor(.white)
                         }
                     }
 
                     VStack(alignment: .leading, spacing: 1) {
                         Text(
-                            client.aiState == "running"
-                            ? (client.aiEngine == "antigravity" ? "谷歌反重力执行中…" : "AI 正在操作 Mac…")
-                            : "语音指令"
+                            voiceSpeech.isListening
+                            ? (holdCancelArmed ? "松手取消本次语音" : (isRunning ? "正在听你插话纠偏…" : "正在聆听，松手即发…"))
+                            : (isRunning
+                               ? (client.aiEngine == "antigravity" ? "反重力执行中 · 按住插话" : "AI 操控中 · 按住插话纠偏")
+                               : "按住说话")
                         )
                         .font(.system(size: 15, weight: .bold))
                         .foregroundColor(.white)
                         .lineLimit(1)
 
                         Text(
-                            client.aiState == "running"
-                            ? "点击可发新指令"
-                            : "说一句话，自动帮你操控电脑"
+                            voiceSpeech.isListening
+                            ? (holdCancelArmed ? "已进入取消区" : "上滑取消 · 松手立刻发送给 Mac")
+                            : (isRunning ? "随时按住改方向，轻点可打字补充" : "松手直控 Mac · 轻点也可打字")
                         )
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(Color.white.opacity(0.78))
+                        .foregroundColor(Color.white.opacity(0.82))
                         .lineLimit(1)
                     }
 
                     Spacer(minLength: 4)
 
-                    Image(systemName: "sparkles")
+                    Image(systemName: voiceSpeech.isListening ? "mic.badge.plus" : "sparkles")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(Color.white.opacity(0.9))
+                        .foregroundColor(Color.white.opacity(0.92))
                 }
                 .padding(.horizontal, 14)
                 .frame(maxWidth: .infinity)
-                .frame(height: 50)
+                .frame(height: 52)
                 .background(
                     LinearGradient(
-                        colors: client.aiEngine == "antigravity" && client.aiState == "running"
-                            ? [Color(red: 109/255, green: 40/255, blue: 217/255), Color(red: 79/255, green: 70/255, blue: 229/255)]
-                            : [Color(red: 37/255, green: 99/255, blue: 235/255), Color(red: 79/255, green: 70/255, blue: 229/255)],
+                        colors: holdCancelArmed
+                            ? [Color(red: 220/255, green: 38/255, blue: 38/255), Color(red: 185/255, green: 28/255, blue: 28/255)]
+                            : (voiceSpeech.isListening
+                               ? [Color(red: 14/255, green: 165/255, blue: 233/255), Color(red: 37/255, green: 99/255, blue: 235/255)]
+                               : (client.aiEngine == "antigravity" && isRunning
+                                  ? [Color(red: 109/255, green: 40/255, blue: 217/255), Color(red: 79/255, green: 70/255, blue: 229/255)]
+                                  : [Color(red: 37/255, green: 99/255, blue: 235/255), Color(red: 79/255, green: 70/255, blue: 229/255)])),
                         startPoint: .leading,
                         endPoint: .trailing
                     ),
@@ -1469,47 +1500,141 @@ struct NativeRemoteWorkspace: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(Color.white.opacity(0.22), lineWidth: 0.9)
+                        .stroke(Color.white.opacity(voiceSpeech.isListening ? 0.55 : 0.22), lineWidth: voiceSpeech.isListening ? 1.4 : 0.9)
                 )
-                .shadow(color: Color(red: 37/255, green: 99/255, blue: 235/255).opacity(0.32), radius: 10, y: 3)
-            }
-            .buttonStyle(CardPressScaleStyle())
-
-            // 2. Low-Key Secondary Entry: Subtle Manual Control toggle
-            Button {
-                HapticManager.trigger("light")
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                    isManualControlMode = true
-                }
-            } label: {
-                VStack(spacing: 3) {
-                    Image(systemName: "hand.tap")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255).opacity(0.72))
-                    Text("手动")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255).opacity(0.68))
-                }
-                .frame(width: 56, height: 50)
-                .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(Color.white.opacity(0.075), lineWidth: 0.7)
-                )
-            }
-            .buttonStyle(CardPressScaleStyle())
-        }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 18)
-                .onEnded { val in
-                    if val.translation.height > 26 && abs(val.translation.height) > abs(val.translation.width) {
-                        HapticManager.trigger("light")
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                            dockCollapsed = true
+                .shadow(color: (holdCancelArmed ? Color.red : Color(red: 37/255, green: 99/255, blue: 235/255)).opacity(0.36), radius: voiceSpeech.isListening ? 16 : 10, y: 3)
+                .scaleEffect(isRecording ? 0.985 : 1.0)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { val in
+                            if !isPressingVoiceButton {
+                                isPressingVoiceButton = true
+                                holdCancelArmed = false
+                                let work = DispatchWorkItem {
+                                    guard isPressingVoiceButton else { return }
+                                    HapticManager.trigger("heavy")
+                                    keyboardOpen = false
+                                    voiceInputFocused = false
+                                    showVoiceCommandBar = false
+                                    voiceSpeech.startListening()
+                                }
+                                holdRecordWorkItem?.cancel()
+                                holdRecordWorkItem = work
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: work)
+                            }
+                            if voiceSpeech.isListening {
+                                let shouldCancel = val.translation.height < -62
+                                if shouldCancel != holdCancelArmed {
+                                    holdCancelArmed = shouldCancel
+                                    HapticManager.trigger(shouldCancel ? "warning" : "light")
+                                }
+                            }
                         }
+                        .onEnded { val in
+                            let wasListening = voiceSpeech.isListening
+                            let cancelled = holdCancelArmed
+                            holdRecordWorkItem?.cancel()
+                            holdRecordWorkItem = nil
+                            isPressingVoiceButton = false
+                            holdCancelArmed = false
+
+                            if wasListening {
+                                let spoken = voiceSpeech.finishListening(cancelled: cancelled)
+                                if cancelled {
+                                    client.showToast("已取消语音指令")
+                                } else if !spoken.isEmpty {
+                                    if client.isAIRunningOrPending {
+                                        client.sendAISteer(spoken)
+                                    } else {
+                                        client.sendAICommand(spoken)
+                                    }
+                                } else if !voiceSpeech.errorMessage.isEmpty {
+                                    client.showToast(voiceSpeech.errorMessage)
+                                } else {
+                                    client.showToast("未识别到语音，请按住稍长一点再说")
+                                }
+                            } else if abs(val.translation.height) < 20 && abs(val.translation.width) < 20 {
+                                // Quick tap -> open keyboard/text composer
+                                HapticManager.trigger("medium")
+                                keyboardOpen = false
+                                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                                    showVoiceCommandBar = true
+                                }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                                    voiceInputFocused = true
+                                }
+                            }
+                        }
+                )
+
+                // 2. Low-Key Secondary Entry: Subtle Manual Control toggle
+                Button {
+                    HapticManager.trigger("light")
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        isManualControlMode = true
+                    }
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: "hand.tap")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255).opacity(0.72))
+                        Text("手动")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255).opacity(0.68))
+                    }
+                    .frame(width: 56, height: 52)
+                    .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(Color.white.opacity(0.075), lineWidth: 0.7)
+                    )
+                }
+                .buttonStyle(CardPressScaleStyle())
+            }
+        }
+        .animation(.spring(response: 0.25, dampingFraction: 0.86), value: voiceSpeech.isListening)
+    }
+
+    private func liveHoldToTalkHUD(isSteer: Bool) -> some View {
+        let lvl = max(0.12, voiceSpeech.audioLevel)
+        let weights: [CGFloat] = [0.45, 0.82, 1.0, 0.78, 0.50]
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                HStack(spacing: 3) {
+                    ForEach(0..<weights.count, id: \.self) { i in
+                        Capsule()
+                            .fill(holdCancelArmed ? Color.red : Color(red: 56/255, green: 189/255, blue: 248/255))
+                            .frame(width: 3.5, height: max(6, 22 * lvl * weights[i]))
                     }
                 }
+                .frame(height: 22)
+
+                Text(holdCancelArmed ? "松手取消" : (isSteer ? "插话纠偏 · 实时转写" : "语音直控 · 实时转写"))
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundColor(holdCancelArmed ? Color(red: 252/255, green: 165/255, blue: 165/255) : Color(red: 125/255, green: 211/255, blue: 252/255))
+
+                Spacer()
+
+                Text("上滑取消")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(Color.white.opacity(0.55))
+            }
+
+            Text(voiceSpeech.liveTranscript.isEmpty ? "请说出你想让 Mac 做的事…" : voiceSpeech.liveTranscript)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(voiceSpeech.liveTranscript.isEmpty ? Color.white.opacity(0.45) : .white)
+                .lineLimit(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 12)
+        .background(Color(red: 15/255, green: 23/255, blue: 42/255).opacity(0.95), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke((holdCancelArmed ? Color.red : Color(red: 56/255, green: 189/255, blue: 248/255)).opacity(0.55), lineWidth: 1.1)
         )
+        .shadow(color: Color.black.opacity(0.35), radius: 14, y: 6)
     }
 
     /// Expanded Manual Control Dock (opened via the subtle "手动" button): 返回指令 · 应用 · 相册 · 抽屉
@@ -1594,7 +1719,11 @@ struct NativeRemoteWorkspace: View {
         voiceInputFocused = false
         showVoiceCommandBar = false
         voiceCommandDraft = ""
-        client.sendAICommand(text)
+        if client.isAIRunningOrPending {
+            client.sendAISteer(text)
+        } else {
+            client.sendAICommand(text)
+        }
     }
 
     private var voiceAICommandBar: some View {

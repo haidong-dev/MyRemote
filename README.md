@@ -17,6 +17,10 @@
 
 ## Highlights
 
+- **Open-Source Skydive-Style Live Voice Control (`v2.2` — Hands-Free + Interrupt & Steer)**:
+  - **Hold-to-Talk & Hands-Free Voice Readout**: Native Apple `SFSpeechRecognizer` streams your words live as you hold the voice button (slide up to cancel, release to execute) and `AVSpeechSynthesizer` reads concise results & high-risk confirmation prompts aloud.
+  - **Real-Time Mid-Task Interrupt & Steer (`ai_steer`)**: Speak mid-task (e.g. *"don't click that, click the second one"*) to redirect the running AI loop instantly without starting over.
+  - **macOS Accessibility UI Tree Acceleration + Glowing On-Screen AI Target Ring**: `capture-helper` extracts exact interactive `AXUIElement` coordinates alongside every snapshot to boost clicking precision, while `myremote-menubar` animates a Skydive-style glowing target ring & label right on the Mac screen.
 - **Zero-Friction Pairing (`v2.1` — No Cloud Server Needed on Same Wi-Fi!)**:
   - **Built-in LAN Signaling + Apple Bonjour (`_myremote._tcp`)**: Double-click `MyRemoteAgent.app` on Mac to immediately display a scannable QR Code, 9-digit Device Code, and Pairing Password. Open **MyRemote** on iPhone to auto-discover nearby Macs or scan the QR code and connect in seconds — **zero VPS, zero domain, zero config**.
   - **Multi-Tenant Public Signaling P2P Mode**: Optional public or self-hosted signaling server (`POST /api/pair/auth`) isolates every user strictly by 9-digit Device Code + per-device password hash, using free STUN P2P punch-through so video stays end-to-end encrypted with near-zero server bandwidth cost.

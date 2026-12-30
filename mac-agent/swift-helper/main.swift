@@ -1556,6 +1556,14 @@ final class CaptureController: @unchecked Sendable {
             return
         }
 
+        let captureRect: CGRect
+        if let sr = activeSliceRect, didCropSlice {
+            captureRect = sr
+        } else {
+            captureRect = CGDisplayBounds(targetID)
+        }
+        let uiElements = Self.extractFrontWindowUIElements(in: captureRect)
+
         writeControlJSON([
             "type": "ai_snapshot_resp",
             "req_id": reqID,
@@ -1566,10 +1574,130 @@ final class CaptureController: @unchecked Sendable {
             "logical_height": logicalH,
             "front_app": frontAppName,
             "running_apps": runningNames,
+            "ui_elements": uiElements,
             "is_portrait_slice": isSlice,
             "cropped": didCropSlice,
             "locked": Self.isScreenLocked()
         ])
+    }
+
+    /// Fast bounded BFS over the frontmost app's Accessibility tree so the AI sees exact
+    /// interactive control coordinates (0..1000 in captureRect space) alongside the screenshot.
+    private static func extractFrontWindowUIElements(in captureRect: CGRect) -> [[String: Any]] {
+        guard captureRect.width >= 100, captureRect.height >= 100 else { return [] }
+        guard let frontApp = NSWorkspace.shared.frontmostApplication else { return [] }
+        let axApp = AXUIElementCreateApplication(frontApp.processIdentifier)
+
+        var focusedWinRef: CFTypeRef?
+        var rootWindow: AXUIElement? = nil
+        if AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &focusedWinRef) == .success,
+           let w = focusedWinRef {
+            rootWindow = (w as! AXUIElement)
+        } else {
+            var winsRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &winsRef) == .success,
+               let arr = winsRef as? [AXUIElement], let first = arr.first {
+                rootWindow = first
+            }
+        }
+        guard let root = rootWindow else { return [] }
+
+        let interactiveRoles: Set<String> = [
+            "AXButton", "AXLink", "AXTextField", "AXTextArea", "AXSearchField",
+            "AXTab", "AXRadioButton", "AXCheckBox", "AXPopUpButton", "AXComboBox",
+            "AXMenuItem", "AXMenuButton", "AXRow", "AXCell"
+        ]
+        let roleCN: [String: String] = [
+            "AXButton": "按钮",
+            "AXLink": "链接",
+            "AXTextField": "输入框",
+            "AXTextArea": "输入区",
+            "AXSearchField": "搜索框",
+            "AXTab": "标签",
+            "AXRadioButton": "单选",
+            "AXCheckBox": "勾选框",
+            "AXPopUpButton": "下拉",
+            "AXComboBox": "下拉框",
+            "AXMenuItem": "菜单项",
+            "AXMenuButton": "菜单",
+            "AXRow": "列表项",
+            "AXCell": "单元格"
+        ]
+
+        func axString(_ el: AXUIElement, _ attr: String) -> String {
+            var ref: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(el, attr as CFString, &ref) == .success,
+                  let s = ref as? String else { return "" }
+            return s.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        func axFrame(_ el: AXUIElement) -> CGRect? {
+            var posRef: CFTypeRef?
+            var sizeRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(el, kAXPositionAttribute as CFString, &posRef) == .success,
+                  AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &sizeRef) == .success,
+                  let pVal = posRef, let sVal = sizeRef else { return nil }
+            var pt = CGPoint.zero
+            var sz = CGSize.zero
+            guard AXValueGetValue(pVal as! AXValue, .cgPoint, &pt),
+                  AXValueGetValue(sVal as! AXValue, .cgSize, &sz) else { return nil }
+            guard sz.width >= 10, sz.height >= 10, sz.width <= captureRect.width * 1.1 else { return nil }
+            return CGRect(origin: pt, size: sz)
+        }
+
+        var results: [[String: Any]] = []
+        var seenKey = Set<String>()
+        var queue: [(AXUIElement, Int)] = [(root, 0)]
+        var head = 0
+        let maxVisited = 260
+        let maxResults = 42
+        let maxDepth = 7
+
+        while head < queue.count && head < maxVisited && results.count < maxResults {
+            let (el, depth) = queue[head]
+            head += 1
+
+            let role = axString(el, kAXRoleAttribute)
+            if interactiveRoles.contains(role) {
+                var label = axString(el, kAXTitleAttribute)
+                if label.isEmpty { label = axString(el, kAXDescriptionAttribute) }
+                if label.isEmpty { label = axString(el, "AXPlaceholderValue") }
+                if label.isEmpty && (role == "AXTextField" || role == "AXSearchField" || role == "AXTextArea") {
+                    label = axString(el, kAXValueAttribute)
+                    if label.isEmpty { label = roleCN[role] ?? "输入框" }
+                }
+                if !label.isEmpty, let frame = axFrame(el) {
+                    let cx = frame.midX
+                    let cy = frame.midY
+                    if captureRect.contains(CGPoint(x: cx, y: cy)) {
+                        let nx = Int(((cx - captureRect.minX) / captureRect.width * 1000.0).rounded())
+                        let ny = Int(((cy - captureRect.minY) / captureRect.height * 1000.0).rounded())
+                        let shortLabel = String(label.replacingOccurrences(of: "\n", with: " ").prefix(36))
+                        let dedup = "\(role)|\(shortLabel)|\(nx/25)|\(ny/25)"
+                        if seenKey.insert(dedup).inserted {
+                            results.append([
+                                "role": roleCN[role] ?? role,
+                                "label": shortLabel,
+                                "nx": max(0, min(1000, nx)),
+                                "ny": max(0, min(1000, ny))
+                            ])
+                        }
+                    }
+                }
+            }
+
+            if depth < maxDepth {
+                var childrenRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+                   let children = childrenRef as? [AXUIElement] {
+                    for child in children.prefix(32) {
+                        if queue.count >= maxVisited { break }
+                        queue.append((child, depth + 1))
+                    }
+                }
+            }
+        }
+        return results
     }
 
     func listDisplayResolutions() {
@@ -3460,13 +3588,22 @@ final class InputInjector: @unchecked Sendable {
                     controller.activateAppByName(appName)
                 }
             }
+        case "ai_highlight":
+            guard let x = (dict["x"] as? NSNumber)?.doubleValue,
+                  let y = (dict["y"] as? NSNumber)?.doubleValue else { return }
+            let fullScreen = (dict["full_screen"] as? Bool) ?? true
+            let label = (dict["label"] as? String) ?? ""
+            let pt = pointFor(x: x, y: y, fullScreen: fullScreen)
+            Self.postAIOverlayCue(at: pt, label: label, kind: "highlight")
         case "ai_click":
             guard let x = (dict["x"] as? NSNumber)?.doubleValue,
                   let y = (dict["y"] as? NSNumber)?.doubleValue else { return }
             let fullScreen = (dict["full_screen"] as? Bool) ?? true
             let btnIdx = (dict["button"] as? NSNumber)?.intValue ?? 0
             let clicks = max(1, min(3, (dict["clicks"] as? NSNumber)?.intValue ?? 1))
+            let label = (dict["label"] as? String) ?? ""
             let pt = pointFor(x: x, y: y, fullScreen: fullScreen)
+            Self.postAIOverlayCue(at: pt, label: label.isEmpty ? "AI 点击" : label, kind: "click")
             Self.aiInputQueue.async {
                 guard !isProcessShuttingDown() else { return }
                 Self.postAIClick(at: pt, btnIdx: btnIdx, clicks: clicks)
@@ -3475,12 +3612,16 @@ final class InputInjector: @unchecked Sendable {
             let text = (dict["text"] as? String) ?? ""
             let enter = (dict["enter"] as? Bool) ?? false
             let fullScreen = (dict["full_screen"] as? Bool) ?? true
+            let label = (dict["label"] as? String) ?? ""
             let hasXY = (dict["x"] as? NSNumber) != nil && (dict["y"] as? NSNumber) != nil
             let clickPt: CGPoint? = hasXY ? pointFor(
                 x: (dict["x"] as? NSNumber)!.doubleValue,
                 y: (dict["y"] as? NSNumber)!.doubleValue,
                 fullScreen: fullScreen
             ) : nil
+            if let pt = clickPt {
+                Self.postAIOverlayCue(at: pt, label: label.isEmpty ? "AI 输入中" : label, kind: "type")
+            }
             Self.aiInputQueue.async {
                 guard !isProcessShuttingDown() else { return }
                 if let pt = clickPt {
@@ -3579,6 +3720,24 @@ final class InputInjector: @unchecked Sendable {
     }
 
     private static let aiInputQueue = DispatchQueue(label: "myremote.ai.input", qos: .userInteractive)
+
+    /// Emits a lightweight Darwin distributed notification so myremote-menubar draws a Skydive-style
+    /// glowing AI target ring & label on screen without adding any AppKit UI overhead to capture-helper.
+    private static func postAIOverlayCue(at pt: CGPoint, label: String, kind: String) {
+        let info: [String: Any] = [
+            "x": Double(pt.x),
+            "y": Double(pt.y),
+            "label": String(label.prefix(28)),
+            "kind": kind,
+            "ts": Date().timeIntervalSince1970
+        ]
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("com.myremote.ai.overlay"),
+            object: nil,
+            userInfo: info,
+            deliverImmediately: true
+        )
+    }
 
     private static func postAIClick(at pt: CGPoint, btnIdx: Int, clicks: Int) {
         Self.releaseAllModifiers()

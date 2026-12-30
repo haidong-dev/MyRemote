@@ -51,7 +51,8 @@ targets:
           - CFBundleURLName: com.haidong.myremote.standalone.url
             CFBundleURLSchemes:
               - myremote
-        NSMicrophoneUsageDescription: "Used by WebRTC for remote desktop audio session initialization. / 用于 WebRTC 远程桌面音频会话初始化与声音播放。"
+        NSMicrophoneUsageDescription: "Hold-to-talk voice control and remote desktop audio playback. / 用于按住说话语音控制你的 Mac 及远程音频播放。"
+        NSSpeechRecognitionUsageDescription: "Real-time voice transcription to steer and control your Mac hands-free. / 用于将你的语音指令实时转文字并驱动 Mac 自动执行。"
         NSPhotoLibraryUsageDescription: "Select photos or videos to transfer to your remote Mac. / 选择相册照片或视频直接传输到远程 Mac。"
         NSPhotoLibraryAddUsageDescription: "Save remote desktop screenshots and transferred photos to your Photo Library. / 将远程桌面截图和回传照片保存到相册。"
         NSAppTransportSecurity:
@@ -61,8 +62,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.haidong.myremote.standalone
         PRODUCT_NAME: MyRemote
-        MARKETING_VERSION: "2.1.0"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "2.2.0"
+        CURRENT_PROJECT_VERSION: "4"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

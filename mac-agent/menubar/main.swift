@@ -457,6 +457,130 @@ struct MyRemoteHostWindowView: View {
     }
 }
 
+// MARK: - Skydive-Style On-Screen AI Cursor & Target Ring Overlay
+
+private final class AIOverlayRingView: NSView {
+    var labelText: String = ""
+    var accentColor: NSColor = NSColor(calibratedRed: 0.04, green: 0.52, blue: 1.0, alpha: 1.0)
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.clear.setFill()
+        dirtyRect.fill()
+
+        let center = NSPoint(x: bounds.midX, y: bounds.midY + 14)
+
+        // Outer soft halo
+        let outerRect = NSRect(x: center.x - 28, y: center.y - 28, width: 56, height: 56)
+        accentColor.withAlphaComponent(0.18).setFill()
+        NSBezierPath(ovalIn: outerRect).fill()
+
+        // Crisp glowing ring
+        let ringRect = NSRect(x: center.x - 19, y: center.y - 19, width: 38, height: 38)
+        let ring = NSBezierPath(ovalIn: ringRect)
+        ring.lineWidth = 3.0
+        accentColor.setStroke()
+        ring.stroke()
+
+        // Inner precision dot
+        let dotRect = NSRect(x: center.x - 4.5, y: center.y - 4.5, width: 9, height: 9)
+        NSColor.white.setFill()
+        NSBezierPath(ovalIn: dotRect).fill()
+        accentColor.setStroke()
+        let dotStroke = NSBezierPath(ovalIn: dotRect)
+        dotStroke.lineWidth = 1.6
+        dotStroke.stroke()
+
+        // Floating pill label underneath the ring
+        if !labelText.isEmpty {
+            let text = "✦ \(labelText)" as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
+                .foregroundColor: NSColor.white
+            ]
+            let sz = text.size(withAttributes: attrs)
+            let pillW = min(bounds.width - 8, sz.width + 18)
+            let pillH: CGFloat = 22
+            let pillRect = NSRect(x: center.x - pillW / 2, y: 4, width: pillW, height: pillH)
+            let pillPath = NSBezierPath(roundedRect: pillRect, xRadius: pillH / 2, yRadius: pillH / 2)
+            NSColor(calibratedRed: 0.06, green: 0.09, blue: 0.16, alpha: 0.88).setFill()
+            pillPath.fill()
+            accentColor.withAlphaComponent(0.65).setStroke()
+            pillPath.lineWidth = 1.0
+            pillPath.stroke()
+            text.draw(at: NSPoint(x: pillRect.minX + (pillW - sz.width) / 2, y: pillRect.minY + 3.5), withAttributes: attrs)
+        }
+    }
+}
+
+private final class AIOverlayHUDController {
+    private var panel: NSPanel?
+    private var ringView: AIOverlayRingView?
+    private var hideWorkItem: DispatchWorkItem?
+
+    func showCue(cgX: Double, cgY: Double, label: String, kind: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let panelW: CGFloat = 220
+            let panelH: CGFloat = 96
+            let primaryH = NSScreen.screens.first?.frame.height ?? 900
+            let appKitY = primaryH - CGFloat(cgY)
+            // Ring center is at (panelW/2, panelH/2 + 14)
+            let origin = NSPoint(x: CGFloat(cgX) - panelW / 2, y: appKitY - (panelH / 2 + 14))
+
+            if self.panel == nil {
+                let p = NSPanel(
+                    contentRect: NSRect(origin: origin, size: NSSize(width: panelW, height: panelH)),
+                    styleMask: [.borderless, .nonactivatingPanel],
+                    backing: .buffered,
+                    defer: false
+                )
+                p.isOpaque = false
+                p.backgroundColor = .clear
+                p.hasShadow = false
+                p.ignoresMouseEvents = true
+                p.level = .statusBar
+                p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+                let rv = AIOverlayRingView(frame: NSRect(x: 0, y: 0, width: panelW, height: panelH))
+                p.contentView = rv
+                self.panel = p
+                self.ringView = rv
+            }
+
+            guard let p = self.panel, let rv = self.ringView else { return }
+            rv.labelText = label
+            if kind == "type" {
+                rv.accentColor = NSColor(calibratedRed: 0.48, green: 0.36, blue: 0.96, alpha: 1.0)
+            } else {
+                rv.accentColor = NSColor(calibratedRed: 0.04, green: 0.52, blue: 1.0, alpha: 1.0)
+            }
+            rv.needsDisplay = true
+            p.setFrameOrigin(origin)
+            p.alphaValue = 0.0
+            p.orderFrontRegardless()
+
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.14
+                p.animator().alphaValue = 1.0
+            }
+
+            self.hideWorkItem?.cancel()
+            let item = DispatchWorkItem { [weak p] in
+                guard let p else { return }
+                NSAnimationContext.runAnimationGroup({ ctx in
+                    ctx.duration = 0.35
+                    p.animator().alphaValue = 0.0
+                }, completionHandler: {
+                    if p.alphaValue <= 0.05 {
+                        p.orderOut(nil)
+                    }
+                })
+            }
+            self.hideWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.15, execute: item)
+        }
+    }
+}
+
 // MARK: - App Delegate (MenuBar + Bonjour Advertising + Agent Supervision)
 
 final class MyRemoteMenuBarDelegate: NSObject, NSApplicationDelegate, NetServiceDelegate {
@@ -467,6 +591,7 @@ final class MyRemoteMenuBarDelegate: NSObject, NSApplicationDelegate, NetService
     private var lastIconState: (online: Bool, inSession: Bool, paused: Bool)?
 
     private let store = HostStateStore()
+    private let overlayHUD = AIOverlayHUDController()
     private var pairingWindow: NSWindow?
     private var managedAgentProcess: Process?
     private var bonjourService: NetService?
@@ -641,6 +766,22 @@ final class MyRemoteMenuBarDelegate: NSObject, NSApplicationDelegate, NetService
         if !launchedInBackground {
             openPairingWindow()
         }
+
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(handleAIOverlayNotification(_:)),
+            name: Notification.Name("com.myremote.ai.overlay"),
+            object: nil
+        )
+    }
+
+    @objc private func handleAIOverlayNotification(_ note: Notification) {
+        guard let info = note.userInfo,
+              let x = (info["x"] as? NSNumber)?.doubleValue,
+              let y = (info["y"] as? NSNumber)?.doubleValue else { return }
+        let label = (info["label"] as? String) ?? ""
+        let kind = (info["kind"] as? String) ?? "click"
+        overlayHUD.showCue(cgX: x, cgY: y, label: label, kind: kind)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
