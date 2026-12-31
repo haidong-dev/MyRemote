@@ -12,6 +12,7 @@ struct NativeRemoteWorkspace: View {
     var onLock: () -> Void
     var onOpenQuickPair: (() -> Void)? = nil
 
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var keyboardOpen: Bool = false
     @State private var dockCollapsed: Bool = false
     @State private var showUUSheet: Bool = false
@@ -53,6 +54,10 @@ struct NativeRemoteWorkspace: View {
         DesktopVoiceShortcut(id: "split_window", icon: "rectangle.split.2x1.fill", title: "微信浏览器分屏", command: "把微信和浏览器左右分屏", tint: Color(red: 192/255, green: 132/255, blue: 252/255)),
         DesktopVoiceShortcut(id: "save_doc", icon: "square.and.arrow.down.fill", title: "保存当前文档", command: "保存当前文档", tint: Color(red: 96/255, green: 165/255, blue: 250/255))
     ]
+
+    private var isPhoneLandscape: Bool {
+        verticalSizeClass == .compact
+    }
 
     private let accent = Color(red: 37/255, green: 99/255, blue: 235/255)
 
@@ -527,7 +532,7 @@ struct NativeRemoteWorkspace: View {
                                                 HapticManager.trigger("medium")
                                                 isManualControlMode = false
                                                 pendingQuickCommand = recent
-                                                client.startSession(device: primaryDev, portrait: true)
+                                                client.startSession(device: primaryDev, portrait: false)
                                             } label: {
                                                 HStack(spacing: 6) {
                                                     Image(systemName: "mic.fill")
@@ -614,7 +619,7 @@ struct NativeRemoteWorkspace: View {
         return Button {
             HapticManager.trigger("medium")
             isManualControlMode = false
-            client.startSession(device: dev, portrait: true)
+            client.startSession(device: dev, portrait: false)
         } label: {
             HStack(spacing: 13) {
                 ZStack {
@@ -652,7 +657,7 @@ struct NativeRemoteWorkspace: View {
                 HStack(spacing: 4) {
                     Image(systemName: "mic.fill")
                         .font(.system(size: 10.5, weight: .bold))
-                    Text("指令台")
+                    Text("声控")
                         .font(.system(size: 12, weight: .bold))
                 }
                 .foregroundColor(.white)
@@ -677,9 +682,9 @@ struct NativeRemoteWorkspace: View {
             Button {
                 HapticManager.trigger("medium")
                 isManualControlMode = false
-                client.startSession(device: dev, portrait: true)
+                client.startSession(device: dev, portrait: false)
             } label: {
-                Label("进入语音指令台", systemImage: "mic.fill")
+                Label("横屏桌面声控连接", systemImage: "mic.fill")
             }
             Button {
                 HapticManager.trigger("light")
@@ -821,6 +826,21 @@ struct NativeRemoteWorkspace: View {
                                     .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.7))
                                 }
                                 .buttonStyle(.plain)
+
+                                if !client.isPortraitMode {
+                                    Button {
+                                        HapticManager.trigger("light")
+                                        OrientationManager.shared.toggleManualRotation()
+                                    } label: {
+                                        Image(systemName: isPhoneLandscape ? "iphone" : "iphone.landscape")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundColor(.white.opacity(0.92))
+                                            .frame(width: 30, height: 30)
+                                            .background(Color.black.opacity(0.58), in: Circle())
+                                            .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.7))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
 
                                 Button {
                                     HapticManager.trigger("light")
@@ -1044,7 +1064,7 @@ struct NativeRemoteWorkspace: View {
                 //    Includes a 1-row hard-on-phone quick shortcut strip right above the voice bar.
                 if !client.isLocalTakeover && !dockCollapsed && !showVoiceCommandBar {
                     VStack(spacing: 0) {
-                        if !isManualControlMode && !keyboardOpen {
+                        if !isManualControlMode && !keyboardOpen && !isPhoneLandscape {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 7) {
                                     ForEach(Self.desktopVoiceShortcuts) { item in
@@ -1766,7 +1786,8 @@ struct NativeRemoteWorkspace: View {
         let isRunning = client.aiState == "running"
         let isLive = voiceSpeech.isLiveVoiceMode
         let isRecording = voiceSpeech.isListening || isPressingVoiceButton
-        return VStack(spacing: 10) {
+        let barHeight: CGFloat = isPhoneLandscape ? 42 : 52
+        return VStack(spacing: isPhoneLandscape ? 6 : 10) {
             if let anchor = client.aiAnchorPoint {
                 HStack(spacing: 6) {
                     Image(systemName: "scope")
@@ -1832,23 +1853,25 @@ struct NativeRemoteWorkspace: View {
                         .foregroundColor(.white)
                         .lineLimit(1)
 
-                        Text(
-                            isLive
-                            ? "说完停顿 1 秒自动执行 · 说「停」立刻刹车"
-                            : (voiceSpeech.isListening
-                               ? (holdCancelArmed ? "已进入取消区" : "上滑取消 · 松手立刻发送给 Mac")
-                               : (isRunning ? "随时按住改方向，轻点可打字补充" : "松手直控 Mac · 轻点也可打字"))
-                        )
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(Color.white.opacity(0.82))
-                        .lineLimit(1)
+                        if !isPhoneLandscape {
+                            Text(
+                                isLive
+                                ? "说完停顿 1 秒自动执行 · 说「停」立刻刹车"
+                                : (voiceSpeech.isListening
+                                   ? (holdCancelArmed ? "已进入取消区" : "上滑取消 · 松手立刻发送给 Mac")
+                                   : (isRunning ? "随时按住改方向，轻点可打字补充" : "松手直控 Mac · 轻点也可打字"))
+                            )
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(Color.white.opacity(0.82))
+                            .lineLimit(1)
+                        }
                     }
 
                     Spacer(minLength: 2)
                 }
                 .padding(.horizontal, 13)
                 .frame(maxWidth: .infinity)
-                .frame(height: 52)
+                .frame(height: barHeight)
                 .background(
                     LinearGradient(
                         colors: holdCancelArmed
@@ -1944,6 +1967,32 @@ struct NativeRemoteWorkspace: View {
                         }
                 )
 
+                // 1.5 Compact Quick Shortcuts Menu in Landscape (saves vertical space for full Mac screen!)
+                if isPhoneLandscape {
+                    Menu {
+                        ForEach(Self.desktopVoiceShortcuts) { item in
+                            Button {
+                                client.sendAICommand(item.command)
+                            } label: {
+                                Label(item.title, systemImage: item.icon)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "bolt.fill")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundColor(Color(red: 251/255, green: 191/255, blue: 36/255))
+                            Text("快捷")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.white.opacity(0.92))
+                        }
+                        .padding(.horizontal, 11)
+                        .frame(height: barHeight)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.white.opacity(0.14), lineWidth: 0.8))
+                    }
+                }
+
                 // 2. Hands-Free Live Voice Mode toggle (Skydive continuous conversation)
                 Button {
                     HapticManager.trigger("medium")
@@ -1953,15 +2002,15 @@ struct NativeRemoteWorkspace: View {
                     voiceSpeech.toggleLiveVoiceMode()
                     client.showToast(voiceSpeech.isLiveVoiceMode ? "🎙️ Live 免按手声控已开启，直接说话即可" : "已关闭 Live 声控")
                 } label: {
-                    VStack(spacing: 3) {
+                    VStack(spacing: isPhoneLandscape ? 1 : 3) {
                         Image(systemName: isLive ? "waveform.circle.fill" : "waveform")
-                            .font(.system(size: 14.5, weight: .bold))
+                            .font(.system(size: isPhoneLandscape ? 13 : 14.5, weight: .bold))
                             .foregroundColor(isLive ? .white : Color(red: 125/255, green: 211/255, blue: 252/255))
                         Text(isLive ? "Live中" : "Live")
-                            .font(.system(size: 10.5, weight: .bold))
+                            .font(.system(size: 10, weight: .bold))
                             .foregroundColor(isLive ? .white : Color(red: 125/255, green: 211/255, blue: 252/255))
                     }
-                    .frame(width: 52, height: 52)
+                    .frame(width: 52, height: barHeight)
                     .background(
                         isLive
                         ? Color(red: 6/255, green: 182/255, blue: 212/255)
@@ -1982,15 +2031,15 @@ struct NativeRemoteWorkspace: View {
                         isManualControlMode = true
                     }
                 } label: {
-                    VStack(spacing: 3) {
+                    VStack(spacing: isPhoneLandscape ? 1 : 3) {
                         Image(systemName: "hand.tap")
-                            .font(.system(size: 13.5, weight: .medium))
+                            .font(.system(size: isPhoneLandscape ? 12.5 : 13.5, weight: .medium))
                             .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255).opacity(0.72))
                         Text("手动")
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: 10, weight: .medium))
                             .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255).opacity(0.68))
                     }
-                    .frame(width: 52, height: 52)
+                    .frame(width: 52, height: barHeight)
                     .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -2056,6 +2105,9 @@ struct NativeRemoteWorkspace: View {
             // Return to Command-First mode
             Button {
                 HapticManager.trigger("light")
+                if client.isPortraitMode {
+                    client.setDisplayMode(portrait: false)
+                }
                 withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
                     isManualControlMode = false
                 }
