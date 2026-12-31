@@ -59,4 +59,12 @@ func TestDesktopVoiceOpsParsingAndDispatch(t *testing.T) {
 	if kw := inferFileKeyword("把桌面上的报价单传到我手机"); kw != "报价单" {
 		t.Fatalf("expected keyword 报价单, got %q", kw)
 	}
+
+	// 10. Show Desktop / Restore Windows toggle
+	if res := op.tryDesktopVoiceOp("切到桌面", ""); !res.Handled || res.Action != "show_desktop" {
+		t.Fatalf("expected show_desktop, got %+v", res)
+	}
+	if res := op.tryDesktopVoiceOp("切回窗口", ""); !res.Handled || res.Action != "show_desktop" {
+		t.Fatalf("expected show_desktop restore, got %+v", res)
+	}
 }

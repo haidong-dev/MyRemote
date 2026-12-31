@@ -35,6 +35,7 @@ struct NativeRemoteWorkspace: View {
     @State private var holdCancelArmed: Bool = false
     @State private var holdRecordWorkItem: DispatchWorkItem? = nil
     @State private var isPointToSpeakArmed: Bool = false
+    @State private var isShowingDesktop: Bool = false
 
     private struct DesktopVoiceShortcut: Identifiable {
         let id: String
@@ -128,8 +129,19 @@ struct NativeRemoteWorkspace: View {
                 voiceInputFocused = false
                 isManualControlMode = false
                 isPointToSpeakArmed = false
+                isShowingDesktop = false
                 showAIHistorySheet = false
                 pendingQuickCommand = nil
+            }
+        }
+        .onChange(of: client.aiState) { newState in
+            if newState == "done" {
+                let cmd = client.aiLastCommand
+                if cmd.contains("看桌面") || cmd.contains("显示桌面") || cmd.contains("切到桌面") || cmd.contains("切换到桌面") || cmd.contains("回到桌面") || cmd.contains("查看桌面") {
+                    isShowingDesktop = true
+                } else if cmd.contains("切回窗口") || cmd.contains("恢复窗口") || cmd.contains("回到窗口") || cmd.contains("隐藏桌面") || cmd.contains("打开") || cmd.contains("分屏") {
+                    isShowingDesktop = false
+                }
             }
         }
         .onChange(of: client.isPortraitMode) { portrait in
@@ -754,6 +766,34 @@ struct NativeRemoteWorkspace: View {
                                 }
                                 .buttonStyle(.plain)
 
+                                // 1-Tap Show Desktop / Restore Windows Toggle ("桌面" <-> "回窗口")
+                                Button {
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                                        isShowingDesktop.toggle()
+                                    }
+                                    client.sendQuickAction("desktop", label: isShowingDesktop ? "🖥 已切到 Mac 桌面（再点恢复窗口）" : "🪟 已切回应用窗口")
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: isShowingDesktop ? "macwindow.on.rectangle" : "desktopcomputer")
+                                            .font(.system(size: 11, weight: .bold))
+                                        Text(isShowingDesktop ? "回窗口" : "桌面")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .lineLimit(1)
+                                            .fixedSize()
+                                    }
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 9.5)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        isShowingDesktop
+                                        ? Color(red: 37/255, green: 99/255, blue: 235/255)
+                                        : Color.black.opacity(0.58),
+                                        in: Capsule()
+                                    )
+                                    .overlay(Capsule().stroke(Color.white.opacity(isShowingDesktop ? 0.35 : 0.20), lineWidth: 0.7))
+                                }
+                                .buttonStyle(.plain)
+
                                 if client.displays.count > 1 {
                                     HStack(spacing: 3) {
                                         ForEach(client.displays) { d in
@@ -813,17 +853,34 @@ struct NativeRemoteWorkspace: View {
                                     HapticManager.trigger("light")
                                     showAIHistorySheet = true
                                 } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "text.bubble")
-                                            .font(.system(size: 11, weight: .bold))
-                                        Text(client.aiTaskHistory.isEmpty ? "记录" : "记录(\(client.aiTaskHistory.count))")
-                                            .font(.system(size: 11, weight: .semibold))
+                                    ZStack(alignment: .topTrailing) {
+                                        if isPhoneLandscape {
+                                            HStack(spacing: 4) {
+                                                Image(systemName: "text.bubble")
+                                                    .font(.system(size: 11, weight: .bold))
+                                                Text(client.aiTaskHistory.isEmpty ? "记录" : "记录(\(client.aiTaskHistory.count))")
+                                                    .font(.system(size: 11, weight: .semibold))
+                                            }
+                                            .foregroundColor(.white.opacity(0.92))
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 6)
+                                            .background(Color.black.opacity(0.58), in: Capsule())
+                                            .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.7))
+                                        } else {
+                                            Image(systemName: "text.bubble")
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .foregroundColor(.white.opacity(0.92))
+                                                .frame(width: 30, height: 30)
+                                                .background(Color.black.opacity(0.58), in: Circle())
+                                                .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.7))
+                                            if !client.aiTaskHistory.isEmpty {
+                                                Circle()
+                                                    .fill(Color(red: 56/255, green: 189/255, blue: 248/255))
+                                                    .frame(width: 7, height: 7)
+                                                    .offset(x: 1, y: -1)
+                                            }
+                                        }
                                     }
-                                    .foregroundColor(.white.opacity(0.92))
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 6)
-                                    .background(Color.black.opacity(0.58), in: Capsule())
-                                    .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.7))
                                 }
                                 .buttonStyle(.plain)
 

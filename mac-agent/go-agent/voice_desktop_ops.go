@@ -547,6 +547,14 @@ func (op *aiOperator) tryDesktopVoiceOp(instruction, phoneClipboard string) desk
 			op.sess.sendHelper([]byte(`{"type":"ai_window_arrange","layout":"center"}`))
 		}
 		return desktopVoiceOpResult{Handled: true, Action: "window_arrange", Status: "正在将窗口居中…", Summary: "已将当前窗口居中", Thought: "已通过窗口 API 居中排列。"}
+	case "看桌面", "显示桌面", "切到桌面", "切换到桌面", "回到桌面", "切回桌面", "回到电脑桌面", "查看桌面", "切回窗口", "恢复窗口", "回到窗口", "隐藏桌面":
+		if op.sess != nil {
+			op.sess.sendHelper([]byte(`{"type":"quick_action","action":"desktop"}`))
+		}
+		if strings.Contains(s, "窗口") || strings.Contains(s, "隐藏") {
+			return desktopVoiceOpResult{Handled: true, Action: "show_desktop", Status: "正在恢复所有窗口…", Summary: "已切回应用窗口", Thought: "已调用 macOS 原生 Show Desktop 切换回窗口。"}
+		}
+		return desktopVoiceOpResult{Handled: true, Action: "show_desktop", Status: "正在切换到 Mac 桌面…", Summary: "已切换到 Mac 桌面（再说「切回窗口」或点顶栏按键即可恢复）", Thought: "已调用 macOS 原生 Show Desktop 移开所有窗口，方便直接查看桌面文件。"}
 	}
 
 	// 10. Hard-on-Phone Desktop Hotkeys (Save / Clear / Find / Tabs / Switch App / Dismiss Dialog)
