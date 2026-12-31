@@ -228,9 +228,16 @@ final class NativeRemoteClient: NSObject, ObservableObject {
     @Published var aiLastCommand: String = ""
     @Published var aiClickPoint: CGPoint? = nil
     @Published var aiClickCropped: Bool = false
+    @Published var aiClickLabel: String = ""
+    @Published var aiClickIsHighRisk: Bool = false
     @Published var aiClickToken: Int = 0
+    @Published var aiAnchorPoint: CGPoint? = nil
+    @Published var aiAnchorCropped: Bool = false
+    @Published var queuedPreConnectCommand: String? = nil
     @Published var lastVoiceAnnouncementToken: Int = 0
     @Published var lastVoiceAnnouncementText: String = ""
+    @Published var lastVoiceMilestoneToken: Int = 0
+    @Published var lastVoiceMilestoneText: String = ""
     @Published var aiStartedAt: Date? = nil
     @Published var aiRecentCommands: [String] = UserDefaults.standard.stringArray(forKey: "myremote_ai_recent_cmds_v1") ?? []
     @Published var aiTaskHistory: [AIOperatorTaskRecord] = []
@@ -2223,11 +2230,18 @@ final class NativeRemoteClient: NSObject, ObservableObject {
     func sendAICommand(_ rawText: String) {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        guard isConnected, dc?.readyState == .open else {
-            HapticManager.trigger("warning")
-            showToast("远程连接尚未就绪")
+        if !isConnected || dc?.readyState != .open {
+            if isSessionActive {
+                queuedPreConnectCommand = text
+                HapticManager.trigger("light")
+                showToast("⏳ 已记住指令，连上 Mac 立即执行：\(text)")
+            } else {
+                HapticManager.trigger("warning")
+                showToast("远程连接尚未就绪")
+            }
             return
         }
+        queuedPreConnectCommand = nil
         let taskID = UUID().uuidString
         aiAutoDismissTask?.cancel()
         aiActiveTaskID = taskID
@@ -2241,11 +2255,17 @@ final class NativeRemoteClient: NSObject, ObservableObject {
         aiStatusMessage = "正在分析指令…"
         aiStartedAt = Date()
         aiClickPoint = nil
+        aiClickLabel = ""
+        aiClickIsHighRisk = false
         recordRecentAICommand(text)
+
+        let pinnedAnchor = aiAnchorPoint
+        let pinnedCropped = aiAnchorCropped
+        aiAnchorPoint = nil
 
         let newTask = AIOperatorTaskRecord(
             id: taskID,
-            command: text,
+            command: pinnedAnchor != nil ? "🎯 \(text)" : text,
             engine: "gui",
             state: "running",
             startedAt: Date(),
@@ -2255,7 +2275,7 @@ final class NativeRemoteClient: NSObject, ObservableObject {
                     id: "\(taskID)_init",
                     step: 0,
                     action: "observe",
-                    status: "已下发给 Mac，正在分析指令…",
+                    status: pinnedAnchor != nil ? "已携带屏幕落点，正在执行…" : "已下发给 Mac，正在分析指令…",
                     thought: "",
                     state: "running",
                     timestamp: Date()
@@ -2272,11 +2292,26 @@ final class NativeRemoteClient: NSObject, ObservableObject {
         }
 
         HapticManager.trigger("medium")
-        sendInput([
+        var payload: [String: Any] = [
             "type": "ai_command",
             "id": taskID,
             "text": text
-        ])
+        ]
+        if let pt = pinnedAnchor {
+            payload["anchor_x"] = Double(pt.x)
+            payload["anchor_y"] = Double(pt.y)
+            payload["anchor_cropped"] = pinnedCropped
+        }
+        sendInput(payload)
+    }
+
+    /// Flushes any voice instruction spoken while the connection was still handshaking.
+    func flushQueuedPreConnectCommand() {
+        guard let cmd = queuedPreConnectCommand, !cmd.isEmpty, isConnected, dc?.readyState == .open else { return }
+        queuedPreConnectCommand = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.sendAICommand(cmd)
+        }
     }
 
     /// Skydive-style mid-task interrupt & steer: injects a live voice/text correction without restarting from scratch.
@@ -2296,13 +2331,16 @@ final class NativeRemoteClient: NSObject, ObservableObject {
         aiStatusMessage = "收到插话纠偏：\(text)"
         recordRecentAICommand(text)
 
+        let pinnedAnchor = aiAnchorPoint
+        aiAnchorPoint = nil
+
         if let idx = aiTaskHistory.lastIndex(where: { $0.id == aiActiveTaskID || $0.state == "running" || $0.state == "confirm" }) {
             aiTaskHistory[idx].steps.append(
                 AIOperatorStepItem(
                     id: "\(aiActiveTaskID)_steer_\(Int(Date().timeIntervalSince1970 * 1000))",
                     step: max(1, aiStep),
                     action: "steer",
-                    status: "你插话纠偏：\(text)",
+                    status: pinnedAnchor != nil ? "你插话纠偏（含靶点）：\(text)" : "你插话纠偏：\(text)",
                     thought: "已实时注入当前任务，AI 正在立即转向…",
                     state: "running",
                     timestamp: Date()
@@ -2311,10 +2349,15 @@ final class NativeRemoteClient: NSObject, ObservableObject {
         }
 
         HapticManager.trigger("medium")
-        sendInput([
+        var payload: [String: Any] = [
             "type": "ai_steer",
             "text": text
-        ])
+        ]
+        if let pt = pinnedAnchor {
+            payload["anchor_x"] = Double(pt.x)
+            payload["anchor_y"] = Double(pt.y)
+        }
+        sendInput(payload)
     }
 
     private func recordRecentAICommand(_ text: String) {
@@ -2388,6 +2431,10 @@ final class NativeRemoteClient: NSObject, ObservableObject {
         aiRiskReason = ""
         aiStartedAt = nil
         aiClickPoint = nil
+        aiClickLabel = ""
+        aiClickIsHighRisk = false
+        aiAnchorPoint = nil
+        queuedPreConnectCommand = nil
     }
 
     private func markManualOverrideIfAIRunning() {
@@ -2395,10 +2442,15 @@ final class NativeRemoteClient: NSObject, ObservableObject {
         // let local Google Antigravity continue running cleanly in the background until user taps "停止".
         guard isAIRunningOrPending && aiEngine != "antigravity" else { return }
         aiAutoDismissTask?.cancel()
+        aiClickClearTask?.cancel()
         aiState = "cancelled"
         aiConfirmID = ""
         aiRiskReason = ""
+        aiClickPoint = nil
+        aiClickIsHighRisk = false
         aiStatusMessage = "已切换为手动操作"
+        HapticManager.trigger("light")
+        showToast("🖐️ 已交回手动控制")
         scheduleAIAutoDismiss(after: 2.2)
     }
 
@@ -2511,13 +2563,24 @@ final class NativeRemoteClient: NSObject, ObservableObject {
            nx >= 0, nx <= 1, ny >= 0, ny <= 1 {
             aiClickCropped = (msg["cropped"] as? Bool) ?? false
             aiClickPoint = CGPoint(x: nx, y: ny)
+            aiClickIsHighRisk = (state == "confirm")
+            aiClickLabel = state == "confirm"
+                ? (riskReason.isEmpty ? "待确认操作" : riskReason)
+                : message
             aiClickToken &+= 1
             aiClickClearTask?.cancel()
-            aiClickClearTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 900_000_000)
-                guard !Task.isCancelled else { return }
-                self?.aiClickPoint = nil
+            if state != "confirm" {
+                aiClickClearTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 1_400_000_000)
+                    guard !Task.isCancelled else { return }
+                    self?.aiClickPoint = nil
+                    self?.aiClickLabel = ""
+                }
             }
+        } else if state != "confirm" && aiClickIsHighRisk {
+            aiClickPoint = nil
+            aiClickLabel = ""
+            aiClickIsHighRisk = false
         }
 
         if state != "running" && state != "confirm" {
@@ -2525,6 +2588,13 @@ final class NativeRemoteClient: NSObject, ObservableObject {
         }
 
         switch state {
+        case "running":
+            // Skydive-style natural short voice milestone feedback on key transitions
+            if ["open_app", "open_url", "switch_display", "steer"].contains(action), !message.isEmpty {
+                let shortMsg = message.count > 16 ? String(message.prefix(16)) : message
+                lastVoiceMilestoneText = shortMsg
+                lastVoiceMilestoneToken &+= 1
+            }
         case "confirm":
             HapticManager.trigger("warning")
             let alertSpeak = riskReason.isEmpty ? "需要你确认是否继续执行" : "需要你确认：\(riskReason)"
@@ -2718,6 +2788,7 @@ extension NativeRemoteClient: RTCDataChannelDelegate {
                 if let dev = self.activeDevice {
                     self.startLiveActivity(deviceName: dev.displayName)
                 }
+                self.flushQueuedPreConnectCommand()
                 // Probe active ICE path BEFORE picking initial bitrate so Relay never gets blasted with 24Mbps on frame 1!
                 if let peer = self.pc {
                     let report = await peer.statistics()

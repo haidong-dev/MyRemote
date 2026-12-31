@@ -32,6 +32,7 @@ struct NativeRemoteWorkspace: View {
     @State private var isPressingVoiceButton: Bool = false
     @State private var holdCancelArmed: Bool = false
     @State private var holdRecordWorkItem: DispatchWorkItem? = nil
+    @State private var isPointToSpeakArmed: Bool = false
 
     private let accent = Color(red: 37/255, green: 99/255, blue: 235/255)
 
@@ -68,24 +69,53 @@ struct NativeRemoteWorkspace: View {
                 keyboardOpen = true
             }
         }
+        .onAppear {
+            voiceSpeech.onLiveUtteranceCommitted = { spoken in
+                let trimmed = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                if client.isAIRunningOrPending {
+                    client.sendAISteer(trimmed)
+                } else {
+                    client.sendAICommand(trimmed)
+                }
+            }
+            voiceSpeech.onEmergencyStopSpoken = {
+                HapticManager.trigger("warning")
+                client.cancelAICommand()
+                client.showToast("🛑 已通过口令急停")
+            }
+        }
         .onChange(of: client.lastVoiceAnnouncementToken) { _ in
             if client.isSessionActive && !client.lastVoiceAnnouncementText.isEmpty {
                 voiceSpeech.speakResult(client.lastVoiceAnnouncementText)
             }
         }
+        .onChange(of: client.lastVoiceMilestoneToken) { _ in
+            if client.isSessionActive && !client.lastVoiceMilestoneText.isEmpty {
+                voiceSpeech.speakMilestone(client.lastVoiceMilestoneText)
+            }
+        }
         .onChange(of: client.isSessionActive) { active in
             OrientationManager.shared.setAllowRotation(active && !client.isPortraitMode)
             if !active {
+                voiceSpeech.stopLiveVoiceMode()
                 showVoiceCommandBar = false
                 voiceInputFocused = false
                 isManualControlMode = false
+                isPointToSpeakArmed = false
                 pendingQuickCommand = nil
             }
         }
         .onChange(of: client.isPortraitMode) { portrait in
             OrientationManager.shared.setAllowRotation(client.isSessionActive && !portrait)
         }
+        .onChange(of: voiceSpeech.errorMessage) { msg in
+            if !msg.isEmpty {
+                client.showToast(msg)
+            }
+        }
         .onDisappear {
+            voiceSpeech.stopLiveVoiceMode()
             OrientationManager.shared.setAllowRotation(false)
         }
         .onChange(of: selectedPhoto) { item in
@@ -679,31 +709,63 @@ struct NativeRemoteWorkspace: View {
                             .transition(.opacity)
                     }
 
-                    // Subtle multi-display quick-switch pill at top of Manual Desktop view when remote Mac has 2+ screens
-                    if isManualControlMode && !client.isLocalTakeover && !keyboardOpen && client.displays.count > 1 {
-                        VStack {
-                            HStack(spacing: 4) {
-                                ForEach(client.displays) { d in
-                                    Button {
-                                        HapticManager.trigger("light")
-                                        client.switchDisplay(id: d.id)
-                                    } label: {
-                                        Text(d.isMain ? "主屏" : "屏\(d.index)")
-                                            .font(.system(size: 11, weight: d.isActive ? .bold : .medium))
-                                            .foregroundColor(d.isActive ? .white : Color.white.opacity(0.72))
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 5)
-                                            .background(
-                                                d.isActive ? accent : Color.clear,
-                                                in: Capsule()
-                                            )
+                    // Subtle multi-display + Point-to-Speak ("指哪打哪") pill bar at top of Manual Desktop view
+                    if isManualControlMode && !client.isLocalTakeover && !keyboardOpen {
+                        VStack(spacing: 6) {
+                            HStack(spacing: 6) {
+                                if client.displays.count > 1 {
+                                    HStack(spacing: 4) {
+                                        ForEach(client.displays) { d in
+                                            Button {
+                                                HapticManager.trigger("light")
+                                                client.switchDisplay(id: d.id)
+                                            } label: {
+                                                Text(d.isMain ? "主屏" : "屏\(d.index)")
+                                                    .font(.system(size: 11, weight: d.isActive ? .bold : .medium))
+                                                    .foregroundColor(d.isActive ? .white : Color.white.opacity(0.72))
+                                                    .padding(.horizontal, 10)
+                                                    .padding(.vertical, 5)
+                                                    .background(
+                                                        d.isActive ? accent : Color.clear,
+                                                        in: Capsule()
+                                                    )
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
                                     }
-                                    .buttonStyle(.plain)
+                                    .padding(3)
+                                    .background(Color.black.opacity(0.62), in: Capsule())
+                                    .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.7))
                                 }
+
+                                Button {
+                                    HapticManager.trigger("light")
+                                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                        isPointToSpeakArmed.toggle()
+                                        if !isPointToSpeakArmed {
+                                            client.aiAnchorPoint = nil
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: isPointToSpeakArmed || client.aiAnchorPoint != nil ? "scope" : "target")
+                                            .font(.system(size: 11, weight: .bold))
+                                        Text(isPointToSpeakArmed ? "点击画面落靶" : (client.aiAnchorPoint != nil ? "已落靶 · 去说话" : "指哪打哪"))
+                                            .font(.system(size: 11, weight: .bold))
+                                    }
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        (isPointToSpeakArmed || client.aiAnchorPoint != nil
+                                         ? Color(red: 14/255, green: 165/255, blue: 233/255)
+                                         : Color.black.opacity(0.62)),
+                                        in: Capsule()
+                                    )
+                                    .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .padding(3)
-                            .background(Color.black.opacity(0.62), in: Capsule())
-                            .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.7))
                             .padding(.top, 8)
                             Spacer()
                         }
@@ -711,19 +773,76 @@ struct NativeRemoteWorkspace: View {
                         .allowsHitTesting(true)
                     }
 
-                    // Subtle visual click pulse when AI clicks in live Manual Desktop view
-                    if isManualControlMode && (!client.isPortraitMode || client.aiClickCropped), let pt = client.aiClickPoint {
+                    // Tap capture overlay when user arms "指哪打哪" (Point-and-Speak) in Manual Desktop view
+                    if isManualControlMode && isPointToSpeakArmed && !client.isLocalTakeover {
+                        GeometryReader { geo in
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .gesture(
+                                    DragGesture(minimumDistance: 0)
+                                        .onEnded { val in
+                                            let nx = max(0.0, min(1.0, val.location.x / max(1, geo.size.width)))
+                                            let ny = max(0.0, min(1.0, val.location.y / max(1, geo.size.height)))
+                                            client.aiAnchorPoint = CGPoint(x: nx, y: ny)
+                                            client.aiAnchorCropped = client.isPortraitMode
+                                            isPointToSpeakArmed = false
+                                            HapticManager.trigger("medium")
+                                            client.showToast("🎯 已锁定目标位置，直接说话即可操作这里")
+                                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                                isManualControlMode = false
+                                            }
+                                        }
+                                )
+                        }
+                    }
+
+                    // Pinned user anchor target marker in Manual Desktop view
+                    if isManualControlMode, let anchor = client.aiAnchorPoint {
                         GeometryReader { geo in
                             ZStack {
                                 Circle()
-                                    .stroke(Color(red: 56/255, green: 189/255, blue: 248/255).opacity(0.45), lineWidth: 1.5)
-                                    .frame(width: 44, height: 44)
+                                    .stroke(Color(red: 14/255, green: 165/255, blue: 233/255), lineWidth: 2.2)
+                                    .frame(width: 34, height: 34)
                                 Circle()
-                                    .stroke(Color(red: 56/255, green: 189/255, blue: 248/255), lineWidth: 2.5)
-                                    .background(Circle().fill(Color(red: 56/255, green: 189/255, blue: 248/255).opacity(0.24)))
-                                    .frame(width: 28, height: 28)
+                                    .fill(Color(red: 14/255, green: 165/255, blue: 233/255).opacity(0.28))
+                                    .frame(width: 14, height: 14)
                             }
-                            .position(x: geo.size.width * pt.x, y: geo.size.height * pt.y)
+                            .position(x: geo.size.width * anchor.x, y: geo.size.height * anchor.y)
+                        }
+                        .allowsHitTesting(false)
+                    }
+
+                    // Skydive-style visual target ring & action bubble (Blue for normal actions, Red persistent ring for high-risk confirm!)
+                    if isManualControlMode && (!client.isPortraitMode || client.aiClickCropped), let pt = client.aiClickPoint {
+                        let ringColor = client.aiClickIsHighRisk
+                            ? Color(red: 239/255, green: 68/255, blue: 68/255)
+                            : Color(red: 56/255, green: 189/255, blue: 248/255)
+                        GeometryReader { geo in
+                            VStack(spacing: 4) {
+                                if !client.aiClickLabel.isEmpty {
+                                    Text(client.aiClickIsHighRisk ? "⚠️ \(client.aiClickLabel)" : client.aiClickLabel)
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundColor(.white)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(ringColor.opacity(0.92), in: Capsule())
+                                        .shadow(color: Color.black.opacity(0.35), radius: 6, y: 2)
+                                }
+                                ZStack {
+                                    Circle()
+                                        .stroke(ringColor.opacity(0.55), lineWidth: client.aiClickIsHighRisk ? 2.2 : 1.5)
+                                        .frame(width: client.aiClickIsHighRisk ? 54 : 44, height: client.aiClickIsHighRisk ? 54 : 44)
+                                    Circle()
+                                        .stroke(ringColor, lineWidth: 2.6)
+                                        .background(Circle().fill(ringColor.opacity(0.26)))
+                                        .frame(width: 28, height: 28)
+                                }
+                            }
+                            .position(
+                                x: max(56, min(geo.size.width - 56, geo.size.width * pt.x)),
+                                y: max(48, min(geo.size.height - 40, geo.size.height * pt.y))
+                            )
                             .id(client.aiClickToken)
                             .transition(.scale(scale: 0.45).combined(with: .opacity))
                         }
@@ -1482,21 +1601,46 @@ struct NativeRemoteWorkspace: View {
     /// (2) Subtle low-key Manual entry beside it.
     private var commandFirstBottomBar: some View {
         let isRunning = client.aiState == "running"
+        let isLive = voiceSpeech.isLiveVoiceMode
         let isRecording = voiceSpeech.isListening || isPressingVoiceButton
         return VStack(spacing: 10) {
-            if voiceSpeech.isListening {
+            if let anchor = client.aiAnchorPoint {
+                HStack(spacing: 6) {
+                    Image(systemName: "scope")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundColor(Color(red: 56/255, green: 189/255, blue: 248/255))
+                    Text("已锁定屏幕靶点 (\(Int(anchor.x * 100))%, \(Int(anchor.y * 100))%) · 直接说话即操作该处")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.9))
+                        .lineLimit(1)
+                    Spacer()
+                    Button {
+                        client.aiAnchorPoint = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundColor(.white.opacity(0.6))
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Color(red: 14/255, green: 165/255, blue: 233/255).opacity(0.22), in: Capsule())
+                .overlay(Capsule().stroke(Color(red: 56/255, green: 189/255, blue: 248/255).opacity(0.45), lineWidth: 0.8))
+            }
+
+            if voiceSpeech.isListening || isLive {
                 liveHoldToTalkHUD(isSteer: isRunning)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 // 1. Prominent Primary Entry: Hold to Speak (or Interrupt & Steer mid-task) / Tap to Type
                 HStack(spacing: 10) {
                     ZStack {
                         Circle()
-                            .fill(Color.white.opacity(isRecording ? 0.28 : 0.18))
+                            .fill(Color.white.opacity(isRecording || isLive ? 0.28 : 0.18))
                             .frame(width: 32, height: 32)
-                        if voiceSpeech.isListening {
+                        if voiceSpeech.isListening || isLive {
                             Image(systemName: holdCancelArmed ? "xmark" : "waveform")
                                 .font(.system(size: 15, weight: .bold))
                                 .foregroundColor(.white)
@@ -1513,44 +1657,46 @@ struct NativeRemoteWorkspace: View {
 
                     VStack(alignment: .leading, spacing: 1) {
                         Text(
-                            voiceSpeech.isListening
-                            ? (holdCancelArmed ? "松手取消本次语音" : (isRunning ? "正在听你插话纠偏…" : "正在聆听，松手即发…"))
-                            : (isRunning
-                               ? (client.aiEngine == "antigravity" ? "反重力执行中 · 按住插话" : "AI 操控中 · 按住插话纠偏")
-                               : "按住说话")
+                            isLive
+                            ? (isRunning ? "Live 实时监听 · 随时张嘴纠偏" : "Live 免按手声控中…")
+                            : (voiceSpeech.isListening
+                               ? (holdCancelArmed ? "松手取消本次语音" : (isRunning ? "正在听你插话纠偏…" : "正在聆听，松手即发…"))
+                               : (isRunning
+                                  ? (client.aiEngine == "antigravity" ? "反重力执行中 · 按住插话" : "AI 操控中 · 按住插话纠偏")
+                                  : "按住说话"))
                         )
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: 14.5, weight: .bold))
                         .foregroundColor(.white)
                         .lineLimit(1)
 
                         Text(
-                            voiceSpeech.isListening
-                            ? (holdCancelArmed ? "已进入取消区" : "上滑取消 · 松手立刻发送给 Mac")
-                            : (isRunning ? "随时按住改方向，轻点可打字补充" : "松手直控 Mac · 轻点也可打字")
+                            isLive
+                            ? "说完停顿 1 秒自动执行 · 说「停」立刻刹车"
+                            : (voiceSpeech.isListening
+                               ? (holdCancelArmed ? "已进入取消区" : "上滑取消 · 松手立刻发送给 Mac")
+                               : (isRunning ? "随时按住改方向，轻点可打字补充" : "松手直控 Mac · 轻点也可打字"))
                         )
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(Color.white.opacity(0.82))
                         .lineLimit(1)
                     }
 
-                    Spacer(minLength: 4)
-
-                    Image(systemName: voiceSpeech.isListening ? "mic.badge.plus" : "sparkles")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(Color.white.opacity(0.92))
+                    Spacer(minLength: 2)
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 13)
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
                 .background(
                     LinearGradient(
                         colors: holdCancelArmed
                             ? [Color(red: 220/255, green: 38/255, blue: 38/255), Color(red: 185/255, green: 28/255, blue: 28/255)]
-                            : (voiceSpeech.isListening
-                               ? [Color(red: 14/255, green: 165/255, blue: 233/255), Color(red: 37/255, green: 99/255, blue: 235/255)]
-                               : (client.aiEngine == "antigravity" && isRunning
-                                  ? [Color(red: 109/255, green: 40/255, blue: 217/255), Color(red: 79/255, green: 70/255, blue: 229/255)]
-                                  : [Color(red: 37/255, green: 99/255, blue: 235/255), Color(red: 79/255, green: 70/255, blue: 229/255)])),
+                            : (isLive
+                               ? [Color(red: 6/255, green: 182/255, blue: 212/255), Color(red: 14/255, green: 165/255, blue: 233/255)]
+                               : (voiceSpeech.isListening
+                                  ? [Color(red: 14/255, green: 165/255, blue: 233/255), Color(red: 37/255, green: 99/255, blue: 235/255)]
+                                  : (client.aiEngine == "antigravity" && isRunning
+                                     ? [Color(red: 109/255, green: 40/255, blue: 217/255), Color(red: 79/255, green: 70/255, blue: 229/255)]
+                                     : [Color(red: 37/255, green: 99/255, blue: 235/255), Color(red: 79/255, green: 70/255, blue: 229/255)]))),
                         startPoint: .leading,
                         endPoint: .trailing
                     ),
@@ -1558,14 +1704,15 @@ struct NativeRemoteWorkspace: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(Color.white.opacity(voiceSpeech.isListening ? 0.55 : 0.22), lineWidth: voiceSpeech.isListening ? 1.4 : 0.9)
+                        .stroke(Color.white.opacity(voiceSpeech.isListening || isLive ? 0.55 : 0.22), lineWidth: voiceSpeech.isListening || isLive ? 1.4 : 0.9)
                 )
-                .shadow(color: (holdCancelArmed ? Color.red : Color(red: 37/255, green: 99/255, blue: 235/255)).opacity(0.36), radius: voiceSpeech.isListening ? 16 : 10, y: 3)
+                .shadow(color: (holdCancelArmed ? Color.red : Color(red: 37/255, green: 99/255, blue: 235/255)).opacity(0.36), radius: voiceSpeech.isListening || isLive ? 16 : 10, y: 3)
                 .scaleEffect(isRecording ? 0.985 : 1.0)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { val in
+                            if isLive { return }
                             if !isPressingVoiceButton {
                                 isPressingVoiceButton = true
                                 holdCancelArmed = false
@@ -1590,6 +1737,14 @@ struct NativeRemoteWorkspace: View {
                             }
                         }
                         .onEnded { val in
+                            if isLive {
+                                if abs(val.translation.height) < 20 && abs(val.translation.width) < 20 {
+                                    HapticManager.trigger("light")
+                                    voiceSpeech.stopLiveVoiceMode()
+                                    client.showToast("已关闭 Live 免按手声控")
+                                }
+                                return
+                            }
                             let wasListening = voiceSpeech.isListening
                             let cancelled = holdCancelArmed
                             holdRecordWorkItem?.cancel()
@@ -1626,7 +1781,38 @@ struct NativeRemoteWorkspace: View {
                         }
                 )
 
-                // 2. Low-Key Secondary Entry: Subtle Manual Control toggle
+                // 2. Hands-Free Live Voice Mode toggle (Skydive continuous conversation)
+                Button {
+                    HapticManager.trigger("medium")
+                    keyboardOpen = false
+                    voiceInputFocused = false
+                    showVoiceCommandBar = false
+                    voiceSpeech.toggleLiveVoiceMode()
+                    client.showToast(voiceSpeech.isLiveVoiceMode ? "🎙️ Live 免按手声控已开启，直接说话即可" : "已关闭 Live 声控")
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: isLive ? "waveform.circle.fill" : "waveform")
+                            .font(.system(size: 14.5, weight: .bold))
+                            .foregroundColor(isLive ? .white : Color(red: 125/255, green: 211/255, blue: 252/255))
+                        Text(isLive ? "Live中" : "Live")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundColor(isLive ? .white : Color(red: 125/255, green: 211/255, blue: 252/255))
+                    }
+                    .frame(width: 52, height: 52)
+                    .background(
+                        isLive
+                        ? Color(red: 6/255, green: 182/255, blue: 212/255)
+                        : Color(red: 14/255, green: 165/255, blue: 233/255).opacity(0.14),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(Color(red: 56/255, green: 189/255, blue: 248/255).opacity(isLive ? 0.85 : 0.32), lineWidth: 0.9)
+                    )
+                }
+                .buttonStyle(CardPressScaleStyle())
+
+                // 3. Low-Key Secondary Entry: Subtle Manual Control toggle
                 Button {
                     HapticManager.trigger("light")
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
@@ -1641,7 +1827,7 @@ struct NativeRemoteWorkspace: View {
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255).opacity(0.68))
                     }
-                    .frame(width: 56, height: 52)
+                    .frame(width: 52, height: 52)
                     .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -1652,9 +1838,11 @@ struct NativeRemoteWorkspace: View {
             }
         }
         .animation(.spring(response: 0.25, dampingFraction: 0.86), value: voiceSpeech.isListening)
+        .animation(.spring(response: 0.25, dampingFraction: 0.86), value: voiceSpeech.isLiveVoiceMode)
     }
 
     private func liveHoldToTalkHUD(isSteer: Bool) -> some View {
+        let isLive = voiceSpeech.isLiveVoiceMode
         let lvl = max(0.12, voiceSpeech.audioLevel)
         let weights: [CGFloat] = [0.45, 0.82, 1.0, 0.78, 0.50]
         return VStack(alignment: .leading, spacing: 8) {
@@ -1668,18 +1856,22 @@ struct NativeRemoteWorkspace: View {
                 }
                 .frame(height: 22)
 
-                Text(holdCancelArmed ? "松手取消" : (isSteer ? "插话纠偏 · 实时转写" : "语音直控 · 实时转写"))
-                    .font(.system(size: 11.5, weight: .bold))
-                    .foregroundColor(holdCancelArmed ? Color(red: 252/255, green: 165/255, blue: 165/255) : Color(red: 125/255, green: 211/255, blue: 252/255))
+                Text(
+                    isLive
+                    ? (isSteer ? "Live 实时纠偏 · 说「停」即刹车" : "Live 免按手声控 · 说完自动发")
+                    : (holdCancelArmed ? "松手取消" : (isSteer ? "插话纠偏 · 实时转写" : "语音直控 · 实时转写"))
+                )
+                .font(.system(size: 11.5, weight: .bold))
+                .foregroundColor(holdCancelArmed ? Color(red: 252/255, green: 165/255, blue: 165/255) : Color(red: 125/255, green: 211/255, blue: 252/255))
 
                 Spacer()
 
-                Text("上滑取消")
+                Text(isLive ? "点按钮关闭" : "上滑取消")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundColor(Color.white.opacity(0.55))
             }
 
-            Text(voiceSpeech.liveTranscript.isEmpty ? "请说出你想让 Mac 做的事…" : voiceSpeech.liveTranscript)
+            Text(voiceSpeech.liveTranscript.isEmpty ? (isLive ? "直接开口说出你的指令…" : "请说出你想让 Mac 做的事…") : voiceSpeech.liveTranscript)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundColor(voiceSpeech.liveTranscript.isEmpty ? Color.white.opacity(0.45) : .white)
                 .lineLimit(3)
