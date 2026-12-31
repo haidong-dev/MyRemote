@@ -1,17 +1,18 @@
-# MyRemote — 专为 Mac + iPhone 打造的原生开源远程桌面
+# MyRemote — 专为 Mac + Windows + iPhone 打造的原生开源远程桌面
 
 [English Documentation (README.md)](./README.md) · [GitHub 主仓库](https://github.com/haidong-dev/MyRemote) · [Gitee 国内镜像](https://gitee.com/xu-haidong2026/MyRemote) · [独立安装包下载](https://github.com/haidong-dev/MyRemote/releases) · [隐私政策](./PRIVACY.md) · [MIT 开源协议](./LICENSE) · [安全说明](./SECURITY.md)
 
 ---
 
 > 受够了商业远程软件的限速、弹窗广告、开 VIP 才给高帧率，以及闭源后台驻留的隐私焦虑？
-> **MyRemote** 是一套 100% 开源、可完全私有化部署的极简原生远程桌面套件，基于 **macOS ScreenCaptureKit + VideoToolbox（H.265/H.264 硬件编码）+ WebRTC P2P 直连 + Apple Metal 零拷贝渲染**，覆盖 **iOS 原生端、macOS 原生端、Mac 被控端、Web 浏览器端与 Go 自建信令服务**。
+> **MyRemote** 是一套 100% 开源、可完全私有化部署的极简远程桌面套件，基于 **WebRTC P2P 直连 + 硬件视频编码（macOS VideoToolbox / Windows NVENC·QSV·AMF）+ Apple Metal 零拷贝渲染**，覆盖 **Windows 被控端、Mac 被控端、macOS 原生主控端、iOS 原生端、Web 浏览器端与 Go 自建信令服务**。
 
 ## 独立客户端下载
 
-- **macOS 桌面主控端（`MyRemote.app`）**：前往 [GitHub Releases](https://github.com/haidong-dev/MyRemote/releases) 下载苹果公证双架构安装包（`MyRemote-Desktop-Universal.dmg`，支持 Apple Silicon 与 Intel）。
-- **macOS 被控端（`MyRemoteAgent.app`）**：前往 [GitHub Releases](https://github.com/haidong-dev/MyRemote/releases) 下载苹果公证双架构安装包（`MyRemote-Host-Universal.dmg`）。
-- **iPhone / iPad 客户端（`MyRemote`）**：可在 `ios-app/` 目录用 Xcode 一键编译安装。
+- **Windows 10/11 被控端 + 内置网页主控端（`MyRemote-Windows-x64.zip`）**：前往 [GitHub Releases](https://github.com/haidong-dev/MyRemote/releases) 下载解压，双击 `启动MyRemote被控端.bat` 即用；自动弹出配对二维码与局域网直连网址，另一台 Windows 电脑用浏览器打开即可免安装 60fps 远程控制！
+- **macOS 桌面主控端（`MyRemote-Desktop-Universal.dmg`）**：前往 [GitHub Releases](https://github.com/haidong-dev/MyRemote/releases) 下载苹果公证双架构安装包（支持 Apple Silicon 与 Intel）。
+- **macOS 被控端（`MyRemote-Host-Universal.dmg`）**：前往 [GitHub Releases](https://github.com/haidong-dev/MyRemote/releases) 下载苹果公证双架构安装包。
+- **iPhone / iPad 客户端（`MyRemote`）**：可在 `ios-app/` 目录用 Xcode 一键编译安装，或用 Safari 打开网页端添加到主屏幕。
 
 ---
 
@@ -46,6 +47,7 @@
 
 | 目录 | 技术栈 | 说明 |
 | :--- | :--- | :--- |
+| `windows-agent/` | Go + Win32 | Windows 10/11 被控端（DXGI/GDI 抓屏、NVENC/QSV/AMF/x264 硬编、Win32 DPI 感知键鼠与中文输入、双向剪贴板、多屏切换、内置局域网信令与二维码配对面板） |
 | `mac-agent/` | Swift + Go | Mac 被控端（ScreenCaptureKit 抓屏、VideoToolbox 硬件编码、CGEvent 键鼠注入、Go WebRTC、状态栏小工具） |
 | `ios-app/` | SwiftUI + Metal | 纯原生 iPhone / iPad 客户端（XcodeGen + SPM `stasel/WebRTC`，支持免费 Apple ID 真机编译安装） |
 | `mac-client/` | SwiftUI + Metal | 纯原生 macOS 桌面控制端（XcodeGen + SPM `stasel/WebRTC`） |
