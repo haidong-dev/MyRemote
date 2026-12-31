@@ -168,7 +168,7 @@ struct MyRemoteHostWindowView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("声控远程 · Mac 被控端")
+                    Text("MyRemote · Mac 被控端")
                         .font(.system(size: 15.5, weight: .bold))
                     HStack(spacing: 6) {
                         Circle()
@@ -245,7 +245,7 @@ struct MyRemoteHostWindowView: View {
                             .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.black.opacity(0.08), lineWidth: 1))
                     }
-                    Text("手机打开「声控远程」扫一扫")
+                    Text("手机打开「MyRemote」扫一扫")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundColor(.secondary)
                 }
@@ -605,7 +605,7 @@ final class MyRemoteMenuBarDelegate: NSObject, NSApplicationDelegate, NetService
         updateIcon(online: true, inSession: false, paused: false)
 
         let menu = NSMenu()
-        statusTitleItem = NSMenuItem(title: "声控远程 · 正在检测…", action: nil, keyEquivalent: "")
+        statusTitleItem = NSMenuItem(title: "MyRemote · 正在检测…", action: nil, keyEquivalent: "")
         statusTitleItem.isEnabled = false
         menu.addItem(statusTitleItem)
         menu.addItem(.separator())
@@ -628,7 +628,7 @@ final class MyRemoteMenuBarDelegate: NSObject, NSApplicationDelegate, NetService
         siteItem.target = self
         menu.addItem(siteItem)
 
-        let quitItem = NSMenuItem(title: "退出声控远程被控端", action: #selector(quitMenuBar), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "退出MyRemote被控端", action: #selector(quitMenuBar), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 
@@ -663,7 +663,7 @@ final class MyRemoteMenuBarDelegate: NSObject, NSApplicationDelegate, NetService
 
         let hosting = NSHostingController(rootView: MyRemoteHostWindowView(store: store))
         let win = NSWindow(contentViewController: hosting)
-        win.title = "声控远程 · MyRemote Host"
+        win.title = "MyRemote Host"
         win.styleMask = [.titled, .closable, .miniaturizable]
         win.isReleasedWhenClosed = false
         win.center()
@@ -739,18 +739,18 @@ final class MyRemoteMenuBarDelegate: NSObject, NSApplicationDelegate, NetService
         updateIcon(online: isReady, inSession: inSession, paused: paused)
 
         if paused {
-            statusTitleItem.title = "🟠 声控远程 \(version) · 已暂停被控"
+            statusTitleItem.title = "🟠 MyRemote \(version) · 已暂停被控"
         } else if inSession {
             let tag = codec.isEmpty ? "" : " · \(codec)"
-            statusTitleItem.title = "🟢 声控远程 \(version) · 远程控制中\(tag)"
+            statusTitleItem.title = "🟢 MyRemote \(version) · 远程控制中\(tag)"
         } else if online && lanPort > 0 {
-            statusTitleItem.title = "🔵 声控远程 \(version) · 局域网 + 云端在线"
+            statusTitleItem.title = "🔵 MyRemote \(version) · 局域网 + 云端在线"
         } else if lanPort > 0 {
-            statusTitleItem.title = "🟢 声控远程 \(version) · 局域网直连就绪"
+            statusTitleItem.title = "🟢 MyRemote \(version) · 局域网直连就绪"
         } else if stale {
-            statusTitleItem.title = "⚪ 声控远程 \(version) · 服务未启动"
+            statusTitleItem.title = "⚪ MyRemote \(version) · 服务未启动"
         } else {
-            statusTitleItem.title = "⚪ 声控远程 \(version) · 正在启动…"
+            statusTitleItem.title = "⚪ MyRemote \(version) · 正在启动…"
         }
     }
 
