@@ -26,6 +26,7 @@ struct NativeRemoteWorkspace: View {
     @State private var isManualControlMode: Bool = false
     @State private var voiceCommandDraft: String = ""
     @State private var showAIDetailSheet: Bool = false
+    @State private var showAIHistorySheet: Bool = false
     @State private var pendingQuickCommand: String? = nil
     @FocusState private var voiceInputFocused: Bool
     @StateObject private var voiceSpeech = VoiceSpeechController()
@@ -122,6 +123,7 @@ struct NativeRemoteWorkspace: View {
                 voiceInputFocused = false
                 isManualControlMode = false
                 isPointToSpeakArmed = false
+                showAIHistorySheet = false
                 pendingQuickCommand = nil
             }
         }
@@ -176,6 +178,12 @@ struct NativeRemoteWorkspace: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
             .preferredColorScheme(.light)
+        }
+        .sheet(isPresented: $showAIHistorySheet) {
+            aiCommandStudioCanvas
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showAIDetailSheet) {
             NavigationStack {
@@ -415,7 +423,7 @@ struct NativeRemoteWorkspace: View {
                                         )
                                 }
 
-                                Text("手机远程难拖拽、难划选、难找文件？开口一句话，电脑毫秒代劳传文件、跨端复制粘贴、截屏回传与窗口分屏，也随时一键切入手动桌面。")
+                                Text("看着电脑实时桌面开口声控！手机难拖拽、难划选、难找文件，说一句话或点一下快捷栏，Mac 毫秒代劳传文件、跨端复制粘贴、截屏回传与窗口分屏。")
                                     .font(.system(size: 13))
                                     .lineSpacing(4)
                                     .foregroundColor(Color(red: 203/255, green: 213/255, blue: 225/255))
@@ -721,18 +729,28 @@ struct NativeRemoteWorkspace: View {
                     .ignoresSafeArea(.container, edges: dockCollapsed ? .bottom : [])
                     .ignoresSafeArea(.keyboard, edges: .bottom)
 
-                    // Dedicated Voice Command & Thought Console (default mode: hides Mac desktop video, focuses 100% on commands, thinking & step progress!)
-                    if !isManualControlMode && !client.isLocalTakeover {
-                        aiCommandStudioCanvas
-                            .transition(.opacity)
-                    }
-
-                    // Subtle multi-display + Point-to-Speak ("指哪打哪") pill bar at top of Manual Desktop view
-                    if isManualControlMode && !client.isLocalTakeover && !keyboardOpen {
+                    // Top subtle floating toolbar over LIVE Mac desktop (auto-hides when AI status banner or keyboard is active)
+                    if !client.isLocalTakeover && !keyboardOpen && client.aiState == "idle" {
                         VStack(spacing: 6) {
                             HStack(spacing: 6) {
+                                Button {
+                                    HapticManager.trigger("light")
+                                    keyboardOpen = false
+                                    voiceInputFocused = false
+                                    showVoiceCommandBar = false
+                                    client.disconnectSession(returnHome: true)
+                                } label: {
+                                    Image(systemName: "chevron.left")
+                                        .font(.system(size: 12.5, weight: .bold))
+                                        .foregroundColor(.white.opacity(0.92))
+                                        .frame(width: 30, height: 30)
+                                        .background(Color.black.opacity(0.56), in: Circle())
+                                        .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.7))
+                                }
+                                .buttonStyle(.plain)
+
                                 if client.displays.count > 1 {
-                                    HStack(spacing: 4) {
+                                    HStack(spacing: 3) {
                                         ForEach(client.displays) { d in
                                             Button {
                                                 HapticManager.trigger("light")
@@ -740,8 +758,8 @@ struct NativeRemoteWorkspace: View {
                                             } label: {
                                                 Text(d.isMain ? "主屏" : "屏\(d.index)")
                                                     .font(.system(size: 11, weight: d.isActive ? .bold : .medium))
-                                                    .foregroundColor(d.isActive ? .white : Color.white.opacity(0.72))
-                                                    .padding(.horizontal, 10)
+                                                    .foregroundColor(d.isActive ? .white : Color.white.opacity(0.75))
+                                                    .padding(.horizontal, 9)
                                                     .padding(.vertical, 5)
                                                     .background(
                                                         d.isActive ? accent : Color.clear,
@@ -752,9 +770,11 @@ struct NativeRemoteWorkspace: View {
                                         }
                                     }
                                     .padding(3)
-                                    .background(Color.black.opacity(0.62), in: Capsule())
+                                    .background(Color.black.opacity(0.58), in: Capsule())
                                     .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.7))
                                 }
+
+                                Spacer(minLength: 4)
 
                                 Button {
                                     HapticManager.trigger("light")
@@ -768,31 +788,64 @@ struct NativeRemoteWorkspace: View {
                                     HStack(spacing: 4) {
                                         Image(systemName: isPointToSpeakArmed || client.aiAnchorPoint != nil ? "scope" : "target")
                                             .font(.system(size: 11, weight: .bold))
-                                        Text(isPointToSpeakArmed ? "点击画面落靶" : (client.aiAnchorPoint != nil ? "已落靶 · 去说话" : "指哪打哪"))
+                                        Text(isPointToSpeakArmed ? "点画面落靶" : (client.aiAnchorPoint != nil ? "已落靶" : "指哪打哪"))
                                             .font(.system(size: 11, weight: .bold))
                                     }
                                     .foregroundColor(.white)
-                                    .padding(.horizontal, 10)
+                                    .padding(.horizontal, 9.5)
                                     .padding(.vertical, 6)
                                     .background(
                                         (isPointToSpeakArmed || client.aiAnchorPoint != nil
                                          ? Color(red: 14/255, green: 165/255, blue: 233/255)
-                                         : Color.black.opacity(0.62)),
+                                         : Color.black.opacity(0.58)),
                                         in: Capsule()
                                     )
-                                    .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
+                                    .overlay(Capsule().stroke(Color.white.opacity(0.20), lineWidth: 0.7))
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    HapticManager.trigger("light")
+                                    showAIHistorySheet = true
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "text.bubble")
+                                            .font(.system(size: 11, weight: .bold))
+                                        Text(client.aiTaskHistory.isEmpty ? "记录" : "记录(\(client.aiTaskHistory.count))")
+                                            .font(.system(size: 11, weight: .semibold))
+                                    }
+                                    .foregroundColor(.white.opacity(0.92))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 6)
+                                    .background(Color.black.opacity(0.58), in: Capsule())
+                                    .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.7))
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    HapticManager.trigger("light")
+                                    voiceSpeech.voiceReplyEnabled.toggle()
+                                    client.showToast(voiceSpeech.voiceReplyEnabled ? "已开启语音播报结果" : "已关闭语音播报")
+                                } label: {
+                                    Image(systemName: voiceSpeech.voiceReplyEnabled ? "speaker.wave.2.fill" : "speaker.slash")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundColor(voiceSpeech.voiceReplyEnabled ? Color(red: 56/255, green: 189/255, blue: 248/255) : .white.opacity(0.75))
+                                        .frame(width: 30, height: 30)
+                                        .background(Color.black.opacity(0.58), in: Circle())
+                                        .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.7))
                                 }
                                 .buttonStyle(.plain)
                             }
-                            .padding(.top, 8)
+                            .padding(.horizontal, 10)
+                            .padding(.top, 6)
                             Spacer()
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .allowsHitTesting(true)
                     }
 
-                    // Tap capture overlay when user arms "指哪打哪" (Point-and-Speak) in Manual Desktop view
-                    if isManualControlMode && isPointToSpeakArmed && !client.isLocalTakeover {
+                    // Tap capture overlay when user arms "指哪打哪" (Point-and-Speak) directly on the live desktop
+                    if isPointToSpeakArmed && !client.isLocalTakeover {
                         GeometryReader { geo in
                             Color.clear
                                 .contentShape(Rectangle())
@@ -805,17 +858,14 @@ struct NativeRemoteWorkspace: View {
                                             client.aiAnchorCropped = client.isPortraitMode
                                             isPointToSpeakArmed = false
                                             HapticManager.trigger("medium")
-                                            client.showToast("🎯 已锁定目标位置，直接说话即可操作这里")
-                                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                                                isManualControlMode = false
-                                            }
+                                            client.showToast("🎯 已锁定画面落点，按住底部说话即可操作此处")
                                         }
                                 )
                         }
                     }
 
-                    // Pinned user anchor target marker in Manual Desktop view
-                    if isManualControlMode, let anchor = client.aiAnchorPoint {
+                    // Pinned user anchor target marker directly on the live desktop
+                    if let anchor = client.aiAnchorPoint {
                         GeometryReader { geo in
                             ZStack {
                                 Circle()
@@ -830,8 +880,8 @@ struct NativeRemoteWorkspace: View {
                         .allowsHitTesting(false)
                     }
 
-                    // Skydive-style visual target ring & action bubble (Blue for normal actions, Red persistent ring for high-risk confirm!)
-                    if isManualControlMode && (!client.isPortraitMode || client.aiClickCropped), let pt = client.aiClickPoint {
+                    // Live glowing AI visual target ring & action bubble directly over Mac desktop!
+                    if (!client.isPortraitMode || client.aiClickCropped), let pt = client.aiClickPoint {
                         let ringColor = client.aiClickIsHighRisk
                             ? Color(red: 239/255, green: 68/255, blue: 68/255)
                             : Color(red: 56/255, green: 189/255, blue: 248/255)
@@ -990,23 +1040,55 @@ struct NativeRemoteWorkspace: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
-                // 2. Command-First Two-Entry Bottom Bar (Default: Prominent Voice Command + Low-Key Manual Entry)
-                //    Switches to full manual dock only when user explicitly taps the subtle "手动" button.
+                // 2. Command-First Two-Entry Bottom Bar (Live Mac Desktop always stays visible above!)
+                //    Includes a 1-row hard-on-phone quick shortcut strip right above the voice bar.
                 if !client.isLocalTakeover && !dockCollapsed && !showVoiceCommandBar {
-                    Group {
-                        if isManualControlMode {
-                            uuBottomFourButtonDock
-                        } else {
-                            commandFirstBottomBar
+                    VStack(spacing: 0) {
+                        if !isManualControlMode && !keyboardOpen {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 7) {
+                                    ForEach(Self.desktopVoiceShortcuts) { item in
+                                        Button {
+                                            client.sendAICommand(item.command)
+                                        } label: {
+                                            HStack(spacing: 5) {
+                                                Image(systemName: item.icon)
+                                                    .font(.system(size: 11, weight: .bold))
+                                                    .foregroundColor(item.tint)
+                                                Text(item.title)
+                                                    .font(.system(size: 12, weight: .semibold))
+                                                    .foregroundColor(Color(red: 226/255, green: 232/255, blue: 240/255))
+                                                    .lineLimit(1)
+                                            }
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .background(Color.white.opacity(0.07), in: Capsule())
+                                            .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 0.7))
+                                        }
+                                        .buttonStyle(CardPressScaleStyle())
+                                    }
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.top, 7)
+                                .padding(.bottom, 2)
+                            }
                         }
+
+                        Group {
+                            if isManualControlMode {
+                                uuBottomFourButtonDock
+                            } else {
+                                commandFirstBottomBar
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.top, isManualControlMode ? 8 : 6)
+                        .padding(.bottom, 4)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
-                    .padding(.bottom, 4)
                     .background(Color(red: 11/255, green: 17/255, blue: 32/255).ignoresSafeArea(edges: .bottom))
                     .overlay(alignment: .top) {
                         Rectangle()
-                            .fill(Color(red: 51/255, green: 65/255, blue: 85/255).opacity(isManualControlMode ? 1.0 : 0.55))
+                            .fill(Color(red: 51/255, green: 65/255, blue: 85/255).opacity(isManualControlMode ? 1.0 : 0.65))
                             .frame(height: 0.8)
                     }
                     .allowsHitTesting(!keyboardOpen)
@@ -1014,8 +1096,8 @@ struct NativeRemoteWorkspace: View {
             }
             .ignoresSafeArea(.keyboard, edges: showVoiceCommandBar ? [] : .bottom)
 
-            // Floating AI Operator Live Status Banner (only shown in live Manual Desktop view; Command Mode has full inline timeline!)
-            if isManualControlMode && client.aiState != "idle" && !client.isLocalTakeover {
+            // Floating AI Operator Live Status Banner (always shown over the live desktop while AI is working or finished!)
+            if client.aiState != "idle" && !client.isLocalTakeover {
                 VStack {
                     aiOperatorStatusBanner
                         .padding(.horizontal, 12)
@@ -1025,8 +1107,8 @@ struct NativeRemoteWorkspace: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
-            // Sleek Connecting Progress Overlay (in Manual view waits for first frame; in Command view hides as soon as DataChannel connects!)
-            if ((isManualControlMode && client.videoSize == .zero) || (!isManualControlMode && !client.isConnected)) && !client.isLocalTakeover {
+            // Sleek Connecting Progress Overlay (waits cleanly for first live Mac desktop frame!)
+            if client.videoSize == .zero && !client.isLocalTakeover {
                 connectingOverlay
                     .transition(.opacity)
             }
@@ -1067,13 +1149,10 @@ struct NativeRemoteWorkspace: View {
                 HStack(spacing: 10) {
                     Button {
                         HapticManager.trigger("light")
-                        keyboardOpen = false
-                        voiceInputFocused = false
-                        showVoiceCommandBar = false
-                        client.disconnectSession(returnHome: true)
+                        showAIHistorySheet = false
                     } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 15, weight: .semibold))
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13.5, weight: .semibold))
                             .foregroundColor(Color(red: 203/255, green: 213/255, blue: 225/255))
                             .frame(width: 34, height: 34)
                             .background(Color.white.opacity(0.07), in: Circle())
@@ -1653,12 +1732,10 @@ struct NativeRemoteWorkspace: View {
 
                         Button {
                             HapticManager.trigger("light")
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                                isManualControlMode = true
-                            }
+                            showAIHistorySheet = false
                         } label: {
                             HStack(spacing: 3) {
-                                Text("看电脑画面")
+                                Text("回到电脑画面")
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 10, weight: .bold))
                             }
