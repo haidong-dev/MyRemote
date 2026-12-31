@@ -77,6 +77,7 @@ private struct AuthAPIResponse: Decodable {
 @MainActor
 final class MacRemoteClient: NSObject, ObservableObject {
     @Published var serverURL: String
+    @Published var deviceCode: String
     @Published var password: String
     @Published var isAuthenticated: Bool = false
     @Published var wsOnline: Bool = false
@@ -109,6 +110,7 @@ final class MacRemoteClient: NSObject, ObservableObject {
     let localAgentId: String?
 
     private static let serverKey = "myremote.desktop.server"
+    private static let deviceCodeKey = "myremote.desktop.deviceCode"
     private static let passKey = "myremote.desktop.password"
     private static let lastDeviceKey = "myremote.desktop.lastDevice"
     private static let relayMaxKbps = 4200
@@ -169,8 +171,10 @@ final class MacRemoteClient: NSObject, ObservableObject {
 
     override init() {
         let savedServer = UserDefaults.standard.string(forKey: Self.serverKey) ?? ""
+        let savedCode = UserDefaults.standard.string(forKey: Self.deviceCodeKey) ?? ""
         let savedPass = UserDefaults.standard.string(forKey: Self.passKey) ?? ""
         self.serverURL = savedServer
+        self.deviceCode = savedCode
         self.password = savedPass
         self.controllerId = "mac-desk-" + String(UUID().uuidString.prefix(8)).lowercased()
         self.localAgentId = Self.detectLocalAgentId()
@@ -250,7 +254,10 @@ final class MacRemoteClient: NSObject, ObservableObject {
     private func normalizedBaseURL() -> String {
         var s = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if !s.hasPrefix("http://") && !s.hasPrefix("https://") {
-            s = "https://" + s
+            let lower = s.lowercased()
+            let isLocal = lower.hasPrefix("192.168.") || lower.hasPrefix("10.") || lower.hasPrefix("172.") ||
+                lower.hasPrefix("127.") || lower.hasPrefix("localhost") || lower.contains(".local")
+            s = (isLocal ? "http://" : "https://") + s
         }
         while s.hasSuffix("/") { s.removeLast() }
         return s
@@ -259,23 +266,32 @@ final class MacRemoteClient: NSObject, ObservableObject {
     func login(auto: Bool = false) async {
         let base = normalizedBaseURL()
         let pass = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanCode = deviceCode
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "-", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !pass.isEmpty else {
-            if !auto { authError = "请输入访问密码" }
+            if !auto { authError = "请输入访问密码或配对密码" }
             return
         }
         isLoggingIn = true
         authError = ""
         defer { isLoggingIn = false }
 
-        guard let url = URL(string: "\(base)/api/auth") else {
-            authError = "服务器地址格式无效"
+        let usePairAuth = !cleanCode.isEmpty
+        let endpoint = usePairAuth ? "\(base)/api/pair/auth" : "\(base)/api/auth"
+        guard let url = URL(string: endpoint) else {
+            authError = "服务器或局域网地址格式无效"
             return
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 12
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["password": pass])
+        let bodyObj: [String: Any] = usePairAuth
+            ? ["device_id": cleanCode, "password": pass]
+            : ["password": pass]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: bodyObj)
 
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
@@ -288,12 +304,13 @@ final class MacRemoteClient: NSObject, ObservableObject {
                 return
             }
             guard http.statusCode == 200 else {
-                authError = "密码错误 (\(http.statusCode))"
+                authError = usePairAuth ? "设备码或配对密码错误 (\(http.statusCode))" : "密码错误 (\(http.statusCode))"
                 return
             }
             let decoded = try JSONDecoder().decode(AuthAPIResponse.self, from: data)
             self.applyAuthResponse(decoded)
             UserDefaults.standard.set(base, forKey: Self.serverKey)
+            UserDefaults.standard.set(cleanCode, forKey: Self.deviceCodeKey)
             UserDefaults.standard.set(pass, forKey: Self.passKey)
             self.isAuthenticated = true
             self.connectSignaling()

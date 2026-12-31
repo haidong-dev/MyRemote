@@ -403,7 +403,7 @@ private struct MyRemoteOnboardingView: View {
                             )
                     }
 
-                    Text("在 Mac 打开「MyRemote 被控端」，同 Wi-Fi 下无需配置任何服务器，扫一扫二维码或自动发现即可秒连。")
+                    Text("在 Mac 或 Windows 打开「MyRemote 被控端」，同 Wi-Fi 下无需配置任何服务器，扫一扫二维码或自动发现即可秒连。")
                         .font(.system(size: 13.5))
                         .foregroundColor(HubTheme.inkSecondary)
                         .lineSpacing(3)
@@ -416,7 +416,7 @@ private struct MyRemoteOnboardingView: View {
                         HStack(spacing: 10) {
                             Image(systemName: "qrcode.viewfinder")
                                 .font(.system(size: 19, weight: .bold))
-                            Text("扫一扫 / 局域网配对我的 Mac")
+                            Text("扫一扫 / 局域网配对我的电脑")
                                 .font(.system(size: 16, weight: .bold))
                         }
                         .foregroundColor(.white)
@@ -514,15 +514,15 @@ private struct MyRemoteOnboardingView: View {
                     Spacer(minLength: 10)
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("还没有安装 Mac 被控端？")
+                        Text("还没有安装电脑被控端（Mac / Windows）？")
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundColor(HubTheme.inkPrimary)
-                        Text("前往 GitHub 下载苹果公证的 MyRemote Host 安装包，双击打开即可生成配对二维码（MIT 开源 · 无广告 · 不限速）。")
+                        Text("前往 GitHub 下载免费的 MyRemote Host 安装包（支持 macOS 公证版与 Windows 10/11），双击打开即可生成配对二维码。")
                             .font(.system(size: 12))
                             .foregroundColor(HubTheme.inkSecondary)
                         HStack(spacing: 16) {
                             if let gh = URL(string: "https://github.com/haidong-dev/MyRemote/releases") {
-                                Link("下载 Mac 被控端 →", destination: gh)
+                                Link("下载电脑被控端 →", destination: gh)
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .foregroundColor(accent)
                             }

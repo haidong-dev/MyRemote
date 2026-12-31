@@ -55,14 +55,13 @@ targets:
         NSPhotoLibraryUsageDescription: "Select photos or videos to transfer to your remote Mac. / 选择相册照片或视频直接传输到远程 Mac。"
         NSPhotoLibraryAddUsageDescription: "Save remote desktop screenshots and transferred photos to your Photo Library. / 将远程桌面截图和回传照片保存到相册。"
         NSAppTransportSecurity:
-          NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.haidong.myremote.standalone
         PRODUCT_NAME: MyRemote
         MARKETING_VERSION: "2.5.0"
-        CURRENT_PROJECT_VERSION: "10"
+        CURRENT_PROJECT_VERSION: "11"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

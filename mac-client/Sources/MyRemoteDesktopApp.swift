@@ -139,14 +139,21 @@ private struct LoginView: View {
             }
 
             VStack(spacing: 12) {
-                TextField("服务器地址", text: $client.serverURL)
+                TextField("局域网或服务器地址（如 192.168.1.50:19765）", text: $client.serverURL)
                     .textFieldStyle(.plain)
                     .foregroundColor(LightTheme.textPrimary)
                     .padding(12)
                     .background(LightTheme.subtleBg, in: RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(LightTheme.border, lineWidth: 1))
 
-                SecureField("访问密码", text: $client.password)
+                TextField("9 位设备码（扫码/多租户配对必填，自建服可留空）", text: $client.deviceCode)
+                    .textFieldStyle(.plain)
+                    .foregroundColor(LightTheme.textPrimary)
+                    .padding(12)
+                    .background(LightTheme.subtleBg, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(LightTheme.border, lineWidth: 1))
+
+                SecureField("配对密码 / 访问密码", text: $client.password)
                     .textFieldStyle(.plain)
                     .foregroundColor(LightTheme.textPrimary)
                     .padding(12)
@@ -207,10 +214,22 @@ private struct LoginView: View {
 
             Spacer()
 
-            Text("MyRemote · 独立开发者海东作品 · P2P 端到端加密 · 零广告")
-                .font(.system(size: 11.5))
-                .foregroundColor(LightTheme.textMuted)
-                .padding(.bottom, 22)
+            HStack(spacing: 14) {
+                Text("MyRemote · MIT 开源 · P2P 端到端加密 · 零广告")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(LightTheme.textMuted)
+                if let dl = URL(string: "https://github.com/haidong-dev/MyRemote/releases") {
+                    Link("下载 Mac/Win 被控端", destination: dl)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(LightTheme.accentBlue)
+                }
+                if let pv = URL(string: "https://github.com/haidong-dev/MyRemote/blob/main/PRIVACY.md") {
+                    Link("隐私政策", destination: pv)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(LightTheme.textSecondary)
+                }
+            }
+            .padding(.bottom, 22)
         }
     }
 }

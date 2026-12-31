@@ -18,6 +18,11 @@ targets:
         product: WebRTC
     entitlements:
       path: Sources/MyRemoteDesktop.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.network.server: true
+        com.apple.security.files.user-selected.read-write: true
     info:
       path: Sources/Info.plist
       properties:
@@ -34,7 +39,6 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSHighResolutionCapable: true
         NSAppTransportSecurity:
-          NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: "Used to establish direct low-latency P2P WebRTC connections with Macs on your local network. / 用于与局域网内的 Mac 建立低延迟 P2P 远程直连。"
     settings:
@@ -42,7 +46,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.haidong.myremote.standalone
         PRODUCT_NAME: MyRemote
         MARKETING_VERSION: "2.5.0"
-        CURRENT_PROJECT_VERSION: "10"
+        CURRENT_PROJECT_VERSION: "11"
         SWIFT_VERSION: "5.0"
         ARCHS: "arm64 x86_64"
         ONLY_ACTIVE_ARCH: NO
