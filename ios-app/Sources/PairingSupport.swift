@@ -185,7 +185,7 @@ struct QRCodeScannerSheet: View {
                         onScanned(payload)
                         dismiss()
                     } else {
-                        errorTip = "请扫描 Mac 端「声控远程」显示的配对二维码"
+                        errorTip = "请扫描 Mac 端「MyRemote」显示的配对二维码"
                     }
                 }
                 .ignoresSafeArea()
@@ -412,7 +412,7 @@ struct QuickPairMacSheet: View {
                             HStack(spacing: 10) {
                                 Image(systemName: "wifi")
                                     .foregroundColor(accent)
-                                Text("正在自动搜寻同一 Wi-Fi 下运行「声控远程 Mac 被控端」的电脑…")
+                                Text("正在自动搜寻同一 Wi-Fi 下运行「MyRemote Mac 被控端」的电脑…")
                                     .font(.system(size: 12.5))
                                     .foregroundColor(HubTheme.inkSecondary)
                             }

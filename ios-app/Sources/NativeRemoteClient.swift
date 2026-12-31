@@ -144,30 +144,6 @@ struct RemoteResolutionItem: Identifiable, Hashable {
     let isActive: Bool
 }
 
-struct AIOperatorStepItem: Identifiable, Equatable {
-    let id: String
-    var step: Int
-    var action: String
-    var status: String
-    var thought: String
-    var state: String // running | done | confirm | error | cancelled
-    let timestamp: Date
-}
-
-struct AIOperatorTaskRecord: Identifiable {
-    let id: String
-    let command: String
-    var engine: String // gui | antigravity | fast
-    var state: String // running | confirm | done | cancelled | error
-    let startedAt: Date
-    var finishedAt: Date?
-    var steps: [AIOperatorStepItem]
-    var summary: String
-    var detail: String
-    var confirmID: String
-    var riskReason: String
-}
-
 // MARK: - Pure Native WebRTC & Signaling Engine (Zero WKWebView)
 
 @MainActor
@@ -215,35 +191,6 @@ final class NativeRemoteClient: NSObject, ObservableObject {
     @Published var privacyScreenEnabled: Bool = false
     @Published var audioEnabled: Bool = false
     var suppressAutoKeyboardUntil: Date = .distantPast
-
-    // Voice-to-Text AI Operator state (manual touch always stays active & overrides AI immediately)
-    @Published var aiState: String = "idle" // idle | running | confirm | done | cancelled | error
-    @Published var aiEngine: String = "gui" // gui | antigravity
-    @Published var aiStatusMessage: String = ""
-    @Published var aiResultDetail: String = ""
-    @Published var aiStep: Int = 0
-    @Published var aiMaxSteps: Int = 14
-    @Published var aiConfirmID: String = ""
-    @Published var aiRiskReason: String = ""
-    @Published var aiLastCommand: String = ""
-    @Published var aiClickPoint: CGPoint? = nil
-    @Published var aiClickCropped: Bool = false
-    @Published var aiClickLabel: String = ""
-    @Published var aiClickIsHighRisk: Bool = false
-    @Published var aiClickToken: Int = 0
-    @Published var aiAnchorPoint: CGPoint? = nil
-    @Published var aiAnchorCropped: Bool = false
-    @Published var queuedPreConnectCommand: String? = nil
-    @Published var lastVoiceAnnouncementToken: Int = 0
-    @Published var lastVoiceAnnouncementText: String = ""
-    @Published var lastVoiceMilestoneToken: Int = 0
-    @Published var lastVoiceMilestoneText: String = ""
-    @Published var aiStartedAt: Date? = nil
-    @Published var aiRecentCommands: [String] = UserDefaults.standard.stringArray(forKey: "myremote_ai_recent_cmds_v1") ?? []
-    @Published var aiTaskHistory: [AIOperatorTaskRecord] = []
-    @Published var aiActiveTaskID: String = ""
-    private var aiAutoDismissTask: Task<Void, Never>? = nil
-    private var aiClickClearTask: Task<Void, Never>? = nil
 
     @Published var savedPassword: String = RemoteKeychainStore.load(account: "myremote_pass", migrateDefaultsKey: "myremote_pass") {
         didSet { RemoteKeychainStore.save(account: "myremote_pass", value: savedPassword) }
@@ -584,7 +531,7 @@ final class NativeRemoteClient: NSObject, ObservableObject {
                 return false
             }
             if code == 404 {
-                if updateErrors { authError = "未找到在线的该 Mac（请确认电脑已打开声控远程被控端）" }
+                if updateErrors { authError = "未找到在线的该 Mac（请确认电脑已打开 MyRemote 被控端）" }
                 return false
             }
             if code != 200 {
@@ -1285,7 +1232,6 @@ final class NativeRemoteClient: NSObject, ObservableObject {
 
     func disconnectSession(returnHome: Bool, sendDisconnectSignal: Bool = true) {
         sessionGeneration &+= 1
-        resetAIState()
         statsTask?.cancel()
         statsTask = nil
         connectWatchdogTask?.cancel()
@@ -1628,7 +1574,6 @@ final class NativeRemoteClient: NSObject, ObservableObject {
     }
 
     func sendMouseDown(button: Int = 0, x: Double, y: Double) {
-        markManualOverrideIfAIRunning()
         sendInput(["type": "mouse_down", "button": button, "x": x, "y": y])
     }
 
@@ -1660,7 +1605,6 @@ final class NativeRemoteClient: NSObject, ObservableObject {
 
     func sendWheel(dx: Int, dy: Int) {
         guard dx != 0 || dy != 0 else { return }
-        markManualOverrideIfAIRunning()
         sendInput(["type": "wheel", "dx": dx, "dy": dy])
     }
 
@@ -1682,7 +1626,6 @@ final class NativeRemoteClient: NSObject, ObservableObject {
     }
 
     func sendKeyTap(code: String, key: String, meta: Bool = false, shift: Bool = false) {
-        markManualOverrideIfAIRunning()
         var down: [String: Any] = ["type": "key_down", "code": code, "key": key]
         var up: [String: Any] = ["type": "key_up", "code": code, "key": key]
         if meta {
@@ -1722,7 +1665,6 @@ final class NativeRemoteClient: NSObject, ObservableObject {
     }
 
     func sendQuickAction(_ action: String, label: String? = nil) {
-        markManualOverrideIfAIRunning()
         HapticManager.trigger("light")
         sendInput(["type": "quick_action", "action": action])
         if let label { showToast(label) }
@@ -2208,430 +2150,12 @@ final class NativeRemoteClient: NSObject, ObservableObject {
             showToast("请先在 Mac 上对文件或图片按 ⌘C 复制")
         case "screen_locked":
             isMacScreenLocked = (msg["locked"] as? Bool) ?? false
-        case "ai_status":
-            handleAIStatusMessage(msg)
         case "local_takeover":
             let reason = (msg["reason"] as? String) ?? "takeover"
             disconnectReason = (reason == "paused") ? "paused" : "takeover"
             isLocalTakeover = true
             isMacScreenLocked = false
             disconnectSession(returnHome: false, sendDisconnectSignal: false)
-        default:
-            break
-        }
-    }
-
-    // MARK: - Voice-Driven AI Operator Control
-
-    var isAIRunningOrPending: Bool {
-        aiState == "running" || aiState == "confirm"
-    }
-
-    private func shouldAttachPhoneClipboard(for text: String) -> Bool {
-        let keywords = ["粘贴", "剪贴板", "刚复制", "手机复制", "粘到", "粘进", "贴到", "贴进", "贴过来"]
-        return keywords.contains { text.contains($0) }
-    }
-
-    private func readPhoneClipboardIfRequested(for text: String) -> String? {
-        guard shouldAttachPhoneClipboard(for: text) else { return nil }
-        guard let str = UIPasteboard.general.string, !str.isEmpty else { return nil }
-        return String(str.prefix(20000))
-    }
-
-    func sendAICommand(_ rawText: String) {
-        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        if !isConnected || dc?.readyState != .open {
-            if isSessionActive {
-                queuedPreConnectCommand = text
-                HapticManager.trigger("light")
-                showToast("⏳ 已记住指令，连上 Mac 立即执行：\(text)")
-            } else {
-                HapticManager.trigger("warning")
-                showToast("远程连接尚未就绪")
-            }
-            return
-        }
-        queuedPreConnectCommand = nil
-        let taskID = UUID().uuidString
-        aiAutoDismissTask?.cancel()
-        aiActiveTaskID = taskID
-        aiLastCommand = text
-        aiState = "running"
-        aiEngine = "gui"
-        aiStep = 0
-        aiConfirmID = ""
-        aiRiskReason = ""
-        aiResultDetail = ""
-        aiStatusMessage = "正在分析指令…"
-        aiStartedAt = Date()
-        aiClickPoint = nil
-        aiClickLabel = ""
-        aiClickIsHighRisk = false
-        recordRecentAICommand(text)
-
-        let pinnedAnchor = aiAnchorPoint
-        let pinnedCropped = aiAnchorCropped
-        aiAnchorPoint = nil
-
-        let newTask = AIOperatorTaskRecord(
-            id: taskID,
-            command: pinnedAnchor != nil ? "🎯 \(text)" : text,
-            engine: "gui",
-            state: "running",
-            startedAt: Date(),
-            finishedAt: nil,
-            steps: [
-                AIOperatorStepItem(
-                    id: "\(taskID)_init",
-                    step: 0,
-                    action: "observe",
-                    status: pinnedAnchor != nil ? "已携带屏幕落点，正在执行…" : "已下发给 Mac，正在分析指令…",
-                    thought: "",
-                    state: "running",
-                    timestamp: Date()
-                )
-            ],
-            summary: "",
-            detail: "",
-            confirmID: "",
-            riskReason: ""
-        )
-        aiTaskHistory.append(newTask)
-        if aiTaskHistory.count > 20 {
-            aiTaskHistory.removeFirst(aiTaskHistory.count - 20)
-        }
-
-        HapticManager.trigger("medium")
-        var payload: [String: Any] = [
-            "type": "ai_command",
-            "id": taskID,
-            "text": text
-        ]
-        if let clip = readPhoneClipboardIfRequested(for: text) {
-            payload["phone_clipboard"] = clip
-        }
-        if let pt = pinnedAnchor {
-            payload["anchor_x"] = Double(pt.x)
-            payload["anchor_y"] = Double(pt.y)
-            payload["anchor_cropped"] = pinnedCropped
-        }
-        sendInput(payload)
-    }
-
-    /// Flushes any voice instruction spoken while the connection was still handshaking.
-    func flushQueuedPreConnectCommand() {
-        guard let cmd = queuedPreConnectCommand, !cmd.isEmpty, isConnected, dc?.readyState == .open else { return }
-        queuedPreConnectCommand = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            self?.sendAICommand(cmd)
-        }
-    }
-
-    /// Skydive-style mid-task interrupt & steer: injects a live voice/text correction without restarting from scratch.
-    func sendAISteer(_ rawText: String) {
-        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        guard isAIRunningOrPending else {
-            sendAICommand(text)
-            return
-        }
-        guard isConnected, dc?.readyState == .open else {
-            HapticManager.trigger("warning")
-            showToast("远程连接尚未就绪")
-            return
-        }
-        aiAutoDismissTask?.cancel()
-        aiStatusMessage = "收到插话纠偏：\(text)"
-        recordRecentAICommand(text)
-
-        let pinnedAnchor = aiAnchorPoint
-        aiAnchorPoint = nil
-
-        if let idx = aiTaskHistory.lastIndex(where: { $0.id == aiActiveTaskID || $0.state == "running" || $0.state == "confirm" }) {
-            aiTaskHistory[idx].steps.append(
-                AIOperatorStepItem(
-                    id: "\(aiActiveTaskID)_steer_\(Int(Date().timeIntervalSince1970 * 1000))",
-                    step: max(1, aiStep),
-                    action: "steer",
-                    status: pinnedAnchor != nil ? "你插话纠偏（含靶点）：\(text)" : "你插话纠偏：\(text)",
-                    thought: "已实时注入当前任务，AI 正在立即转向…",
-                    state: "running",
-                    timestamp: Date()
-                )
-            )
-        }
-
-        HapticManager.trigger("medium")
-        var payload: [String: Any] = [
-            "type": "ai_steer",
-            "text": text
-        ]
-        if let clip = readPhoneClipboardIfRequested(for: text) {
-            payload["phone_clipboard"] = clip
-        }
-        if let pt = pinnedAnchor {
-            payload["anchor_x"] = Double(pt.x)
-            payload["anchor_y"] = Double(pt.y)
-        }
-        sendInput(payload)
-    }
-
-    private func recordRecentAICommand(_ text: String) {
-        var list = aiRecentCommands.filter { $0 != text }
-        list.insert(text, at: 0)
-        if list.count > 5 { list = Array(list.prefix(5)) }
-        aiRecentCommands = list
-        UserDefaults.standard.set(list, forKey: "myremote_ai_recent_cmds_v1")
-    }
-
-    func cancelAICommand() {
-        aiAutoDismissTask?.cancel()
-        sendInput(["type": "ai_cancel"])
-        if isAIRunningOrPending {
-            aiState = "cancelled"
-            aiConfirmID = ""
-            aiRiskReason = ""
-            aiStatusMessage = "已停止 AI 操控"
-            if let idx = aiTaskHistory.lastIndex(where: { $0.id == aiActiveTaskID || $0.state == "running" || $0.state == "confirm" }) {
-                aiTaskHistory[idx].state = "cancelled"
-                aiTaskHistory[idx].finishedAt = Date()
-                aiTaskHistory[idx].summary = "已手动停止"
-                for sIdx in aiTaskHistory[idx].steps.indices where aiTaskHistory[idx].steps[sIdx].state == "running" || aiTaskHistory[idx].steps[sIdx].state == "confirm" {
-                    aiTaskHistory[idx].steps[sIdx].state = "cancelled"
-                }
-            }
-            HapticManager.trigger("light")
-            scheduleAIAutoDismiss(after: 2.5)
-        }
-    }
-
-    func respondAIConfirm(approved: Bool) {
-        guard !aiConfirmID.isEmpty else { return }
-        let cid = aiConfirmID
-        aiConfirmID = ""
-        aiRiskReason = ""
-        sendInput([
-            "type": "ai_confirm",
-            "confirm_id": cid,
-            "approved": approved
-        ])
-        if approved {
-            aiState = "running"
-            aiStatusMessage = "已确认，继续执行…"
-            HapticManager.trigger("medium")
-        } else {
-            aiState = "cancelled"
-            aiStatusMessage = "已取消该操作"
-            HapticManager.trigger("light")
-            scheduleAIAutoDismiss(after: 2.5)
-        }
-    }
-
-    func dismissAIStatus() {
-        aiAutoDismissTask?.cancel()
-        aiState = "idle"
-        aiStatusMessage = ""
-        aiConfirmID = ""
-        aiRiskReason = ""
-    }
-
-    private func resetAIState() {
-        aiAutoDismissTask?.cancel()
-        aiClickClearTask?.cancel()
-        aiState = "idle"
-        aiEngine = "gui"
-        aiStatusMessage = ""
-        aiResultDetail = ""
-        aiStep = 0
-        aiConfirmID = ""
-        aiRiskReason = ""
-        aiStartedAt = nil
-        aiClickPoint = nil
-        aiClickLabel = ""
-        aiClickIsHighRisk = false
-        aiAnchorPoint = nil
-        queuedPreConnectCommand = nil
-    }
-
-    private func markManualOverrideIfAIRunning() {
-        // Only yield control on manual screen touch when GUI visual mode is driving the mouse;
-        // let local Google Antigravity continue running cleanly in the background until user taps "停止".
-        guard isAIRunningOrPending && aiEngine != "antigravity" else { return }
-        aiAutoDismissTask?.cancel()
-        aiClickClearTask?.cancel()
-        aiState = "cancelled"
-        aiConfirmID = ""
-        aiRiskReason = ""
-        aiClickPoint = nil
-        aiClickIsHighRisk = false
-        aiStatusMessage = "已切换为手动操作"
-        HapticManager.trigger("light")
-        showToast("🖐️ 已交回手动控制")
-        scheduleAIAutoDismiss(after: 2.2)
-    }
-
-    private func scheduleAIAutoDismiss(after seconds: Double) {
-        aiAutoDismissTask?.cancel()
-        aiAutoDismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-            guard !Task.isCancelled, let self else { return }
-            if !self.isAIRunningOrPending {
-                self.aiState = "idle"
-                self.aiStatusMessage = ""
-            }
-        }
-    }
-
-    private func handleAIStatusMessage(_ msg: [String: Any]) {
-        let taskID = (msg["task_id"] as? String) ?? aiActiveTaskID
-        let state = (msg["state"] as? String) ?? "running"
-        let engine = (msg["engine"] as? String) ?? aiEngine
-        let action = (msg["action"] as? String) ?? ""
-        let message = (msg["message"] as? String) ?? ""
-        let detail = (msg["detail"] as? String) ?? ""
-        let thought = (msg["thought"] as? String) ?? ""
-        let step = (msg["step"] as? NSNumber)?.intValue ?? aiStep
-        let maxSteps = (msg["max_steps"] as? NSNumber)?.intValue ?? aiMaxSteps
-        let confirmID = (msg["confirm_id"] as? String) ?? ""
-        let riskReason = (msg["risk_reason"] as? String) ?? ""
-
-        aiAutoDismissTask?.cancel()
-        aiState = state
-        aiEngine = engine
-        aiStep = step
-        aiMaxSteps = max(1, maxSteps)
-        if !message.isEmpty {
-            aiStatusMessage = message
-        }
-        if !detail.isEmpty {
-            aiResultDetail = detail
-        } else if state == "running" {
-            aiResultDetail = ""
-        }
-        aiConfirmID = confirmID
-        aiRiskReason = riskReason
-
-        // Update structured command timeline for the dedicated Voice Command & Thought Console
-        if let idx = aiTaskHistory.lastIndex(where: { $0.id == taskID }) ?? aiTaskHistory.indices.last {
-            aiTaskHistory[idx].engine = engine
-            aiTaskHistory[idx].state = state
-            aiTaskHistory[idx].confirmID = confirmID
-            aiTaskHistory[idx].riskReason = riskReason
-            if !detail.isEmpty {
-                aiTaskHistory[idx].detail = detail
-            }
-            if state == "done" || state == "error" || state == "cancelled" {
-                aiTaskHistory[idx].finishedAt = Date()
-                if !message.isEmpty {
-                    aiTaskHistory[idx].summary = message
-                }
-                for sIdx in aiTaskHistory[idx].steps.indices where aiTaskHistory[idx].steps[sIdx].state == "running" || aiTaskHistory[idx].steps[sIdx].state == "confirm" {
-                    aiTaskHistory[idx].steps[sIdx].state = (state == "done") ? "done" : state
-                }
-                if !thought.isEmpty {
-                    let finalStepID = "\(taskID)_final_\(step)"
-                    if !aiTaskHistory[idx].steps.contains(where: { $0.id == finalStepID }) {
-                        aiTaskHistory[idx].steps.append(
-                            AIOperatorStepItem(
-                                id: finalStepID,
-                                step: max(step, 1),
-                                action: action.isEmpty ? state : action,
-                                status: message.isEmpty ? "任务结束" : message,
-                                thought: thought,
-                                state: state,
-                                timestamp: Date()
-                            )
-                        )
-                    }
-                }
-            } else {
-                // Remove initial placeholder once real step arrives
-                if aiTaskHistory[idx].steps.count == 1 && aiTaskHistory[idx].steps[0].id.hasSuffix("_init") && step > 0 {
-                    aiTaskHistory[idx].steps.removeAll()
-                }
-                // Mark previous running steps as completed before adding/updating current step
-                let stepKey = "\(taskID)_s\(step)_\(action)"
-                if let existingIdx = aiTaskHistory[idx].steps.lastIndex(where: { $0.id == stepKey }) {
-                    if !message.isEmpty { aiTaskHistory[idx].steps[existingIdx].status = message }
-                    if !thought.isEmpty { aiTaskHistory[idx].steps[existingIdx].thought = thought }
-                    aiTaskHistory[idx].steps[existingIdx].state = state
-                } else {
-                    for sIdx in aiTaskHistory[idx].steps.indices where aiTaskHistory[idx].steps[sIdx].state == "running" {
-                        aiTaskHistory[idx].steps[sIdx].state = "done"
-                    }
-                    aiTaskHistory[idx].steps.append(
-                        AIOperatorStepItem(
-                            id: stepKey,
-                            step: step,
-                            action: action,
-                            status: message.isEmpty ? "正在执行…" : message,
-                            thought: thought,
-                            state: state,
-                            timestamp: Date()
-                        )
-                    )
-                }
-            }
-        }
-
-        if let nx = (msg["x"] as? NSNumber)?.doubleValue,
-           let ny = (msg["y"] as? NSNumber)?.doubleValue,
-           nx >= 0, nx <= 1, ny >= 0, ny <= 1 {
-            aiClickCropped = (msg["cropped"] as? Bool) ?? false
-            aiClickPoint = CGPoint(x: nx, y: ny)
-            aiClickIsHighRisk = (state == "confirm")
-            aiClickLabel = state == "confirm"
-                ? (riskReason.isEmpty ? "待确认操作" : riskReason)
-                : message
-            aiClickToken &+= 1
-            aiClickClearTask?.cancel()
-            if state != "confirm" {
-                aiClickClearTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 1_400_000_000)
-                    guard !Task.isCancelled else { return }
-                    self?.aiClickPoint = nil
-                    self?.aiClickLabel = ""
-                }
-            }
-        } else if state != "confirm" && aiClickIsHighRisk {
-            aiClickPoint = nil
-            aiClickLabel = ""
-            aiClickIsHighRisk = false
-        }
-
-        if state != "running" && state != "confirm" {
-            aiStartedAt = nil
-        }
-
-        switch state {
-        case "running":
-            // Skydive-style natural short voice milestone feedback on key transitions
-            if ["open_app", "open_url", "switch_display", "steer"].contains(action), !message.isEmpty {
-                let shortMsg = message.count > 16 ? String(message.prefix(16)) : message
-                lastVoiceMilestoneText = shortMsg
-                lastVoiceMilestoneToken &+= 1
-            }
-        case "confirm":
-            HapticManager.trigger("warning")
-            let alertSpeak = riskReason.isEmpty ? "需要你确认是否继续执行" : "需要你确认：\(riskReason)"
-            lastVoiceAnnouncementText = alertSpeak
-            lastVoiceAnnouncementToken &+= 1
-        case "done":
-            HapticManager.trigger("success")
-            let doneSpeak = message.isEmpty ? "已完成" : message
-            lastVoiceAnnouncementText = doneSpeak
-            lastVoiceAnnouncementToken &+= 1
-            scheduleAIAutoDismiss(after: aiResultDetail.count > 48 ? 10.0 : 4.5)
-        case "cancelled":
-            scheduleAIAutoDismiss(after: 2.5)
-        case "error":
-            if !message.isEmpty {
-                lastVoiceAnnouncementText = message
-                lastVoiceAnnouncementToken &+= 1
-            }
-            HapticManager.trigger("warning")
-            scheduleAIAutoDismiss(after: 6.0)
         default:
             break
         }
@@ -2805,7 +2329,6 @@ extension NativeRemoteClient: RTCDataChannelDelegate {
                 if let dev = self.activeDevice {
                     self.startLiveActivity(deviceName: dev.displayName)
                 }
-                self.flushQueuedPreConnectCommand()
                 // Probe active ICE path BEFORE picking initial bitrate so Relay never gets blasted with 24Mbps on frame 1!
                 if let peer = self.pc {
                     let report = await peer.statistics()

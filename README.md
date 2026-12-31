@@ -1,46 +1,31 @@
-# MyRemote · 声控远程
+# MyRemote
 
-**Voice-first, AI-agent-powered, ultra-low-latency open-source remote control built specifically for Mac + iPhone.**
+**Ultra-low-latency, pure native, open-source remote desktop built specifically for Mac + iPhone.**
 
 [中文文档 (README_CN.md)](./README_CN.md) · [Gitee Mirror (国内镜像)](https://gitee.com/xu-haidong2026/MyRemote) · [Releases / Downloads](https://github.com/haidong-dev/MyRemote/releases) · [Privacy](./PRIVACY.md) · [License (MIT)](./LICENSE) · [Security](./SECURITY.md)
 
 ---
 
 > Tired of remote desktop apps with bandwidth throttling, pop-up ads, paywalled 60 FPS, and closed-source background daemons?
-> **MyRemote (声控远程)** is a 100% open-source, self-hosted, native Apple remote suite powered by **Voice-First AI Command Studio + Local AI Agent (`Antigravity` / Vision Agent) + ScreenCaptureKit + VideoToolbox (H.265/H.264) + WebRTC P2P + Apple Metal**.
+> **MyRemote** is a 100% open-source, self-hosted, minimalist native Apple remote desktop suite powered by **ScreenCaptureKit + VideoToolbox (H.265/H.264) + WebRTC P2P + Apple Metal**.
 
 ## Prebuilt Standalone Apps
 
-- **macOS Desktop Client (`MyRemote.app`)**: Download the Apple-Notarized Universal DMG (`arm64 + x86_64`) from [GitHub Releases](https://github.com/haidong-dev/MyRemote/releases) (Mac App Store submission in progress).
+- **macOS Desktop Client (`MyRemote.app`)**: Download the Apple-Notarized Universal DMG (`arm64 + x86_64`) from [GitHub Releases](https://github.com/haidong-dev/MyRemote/releases).
 - **macOS Host (`MyRemoteAgent.app`)**: Download the Apple-Notarized Universal DMG (`arm64 + x86_64`) from [GitHub Releases](https://github.com/haidong-dev/MyRemote/releases).
-- **iOS / iPadOS App (`MyRemote`)**: App Store & TestFlight release in progress (or build directly from `ios-app/` with Xcode).
+- **iOS / iPadOS App (`MyRemote`)**: Build directly from `ios-app/` with Xcode.
 
 ## Highlights
 
-- **Voice Shortcuts for Hard-on-Phone Desktop Operations (`v2.4` — 0ms Native Engine, Zero LLM API Key Required)**:
-  - **Built for Real Mobile-to-Mac Pain Points**: Copying/pasting, selecting all, dragging files into WeChat/Mail, grabbing screenshots, and arranging windows are effortless Mac-to-Mac, yet painful on a phone touchscreen. `v2.4` introduces a zero-latency native macOS desktop voice engine (`voice_desktop_ops.go` + `swift-helper`):
-    - **Find, Send & Drop Files by Voice**: Say *"send the latest Desktop file to my phone"* to stream files straight to iPhone (1-tap Save / Forward to WeChat), or *"paste the latest Desktop image into WeChat"* to drop real macOS file objects into WeChat/Mail/Lark without auto-sending (replaces cross-window drag-and-drop).
-    - **Bidirectional Clipboard & Select-All Sync**: Say *"select all and copy to phone"* or *"copy current browser URL"* to push text directly into your iPhone clipboard; say *"paste phone clipboard to Mac"* to attach your iPhone clipboard on demand and type it straight into the focused Mac field.
-    - **Instant Screenshot-to-Phone & Native Window Split**: Say *"screenshot Mac to my phone"* for a crisp JPEG transfer, or *"split WeChat and Chrome side-by-side"* / *"maximize window"* / *"save document"* / *"find in page"* for native `AXUIElement` window tiling and desktop hotkeys.
-  - **One-Tap Mobile Shortcut Grid**: 8 built-in 0ms quick-action tiles right inside the iOS Voice Command Studio for the most frequent desktop chores.
-- **Full Multi-Monitor Workstation Support (`v2.3` — Single-Window Seamless Switch + True 1:1 Multi-Window)**:
+- **Full Multi-Monitor Workstation Support (Single-Window Seamless Switch + True 1:1 Multi-Window)**:
   - **True 1:1 Multi-Window Display Mapping (macOS Client)**: Click **Split Multi-Window (`分屏多窗`)** to spawn independent native Metal windows for every secondary display on your remote Mac (auto-placed onto your local secondary monitors if connected) — glide your mouse and share one keyboard across both remote screens with zero manual switching!
   - **Keyboard Shortcuts & Edge-Crossing Auto-Switch**: Press `Ctrl+Option+1..4` to jump directly to Display 1–4, `Ctrl+Option+←/→` to cycle screens, or push your cursor to the left/right screen edge to glide across remote monitors automatically.
-  - **Voice & Mobile Multi-Screen Switching**: Say *"switch to second display"* / *"切到副屏"* / *"切回主屏"* for 0ms display switching, or tap the top-bar `主屏 | 屏2` pill on iPhone.
-- **Open-Source Skydive-Style Live Voice Control (`v2.2` — Hands-Free + Interrupt & Steer)**:
-  - **Hold-to-Talk & Hands-Free Voice Readout**: Native Apple `SFSpeechRecognizer` streams your words live as you hold the voice button (slide up to cancel, release to execute) and `AVSpeechSynthesizer` reads concise results & high-risk confirmation prompts aloud.
-  - **Real-Time Mid-Task Interrupt & Steer (`ai_steer`)**: Speak mid-task (e.g. *"don't click that, click the second one"*) to redirect the running AI loop instantly without starting over.
-  - **macOS Accessibility UI Tree Acceleration + Glowing On-Screen AI Target Ring**: `capture-helper` extracts exact interactive `AXUIElement` coordinates alongside every snapshot to boost clicking precision, while `myremote-menubar` animates a Skydive-style glowing target ring & label right on the Mac screen.
-- **Zero-Friction Pairing (`v2.1` — No Cloud Server Needed on Same Wi-Fi!)**:
+  - **Mobile Multi-Screen Switcher**: When multiple remote displays are connected, iPhone displays a subtle top `主屏 | 屏2` switcher pill.
+- **Zero-Friction Pairing (No Cloud Server Needed on Same Wi-Fi!)**:
   - **Built-in LAN Signaling + Apple Bonjour (`_myremote._tcp`)**: Double-click `MyRemoteAgent.app` on Mac to immediately display a scannable QR Code, 9-digit Device Code, and Pairing Password. Open **MyRemote** on iPhone to auto-discover nearby Macs or scan the QR code and connect in seconds — **zero VPS, zero domain, zero config**.
   - **Multi-Tenant Public Signaling P2P Mode**: Optional public or self-hosted signaling server (`POST /api/pair/auth`) isolates every user strictly by 9-digit Device Code + per-device password hash, using free STUN P2P punch-through so video stays end-to-end encrypted with near-zero server bandwidth cost.
   - **Smart LAN → Cloud Fallback**: One QR code encodes both LAN address and optional signaling URL; iPhone probes LAN in <0.9s for direct local speed and seamlessly falls back to internet P2P on 5G.
-- **Voice-First Command & Thought Console (`v2.0`)** — Speak a single sentence from your iPhone to control your Mac without squinting at a tiny desktop screen. Displays live AI reasoning, step timelines, inline high-risk confirmation, and results, with a low-key **Manual** toggle to reveal live desktop & full touch/keyboard controls anytime.
-- **3-Tier Local AI Execution Engine (`mac-agent/go-agent/ai_operator.go`)**:
-  1. **0ms Fast-Path Rules** — Instant app launch, common web/search shortcuts, scroll, refresh, back, close, and undo with zero LLM latency.
-  2. **Local AI Agent Routing (Google Antigravity `agy` CLI)** — Complex file, code, shell, research, and automation tasks automatically delegate to your Mac's local `agy` agent (`MYREMOTE_AI_WORKDIR` configurable, defaults to `$HOME`) with live thought/tool streaming.
-  3. **Vision GUI Agent Fallback** — OpenAI-compatible Vision LLM (`Qwen3-VL` / custom `MYREMOTE_AI_API_KEY`) sees your focused Mac window and performs atomic clicks, CJK-safe typing, and hotkeys with safety guards.
-- **Pure Native iOS Client (`ios-app/`)** — SwiftUI + `RTCMTLVideoView` zero-copy Metal rendering (zero WebView), 120Hz inertial scrolling, pinch-to-zoom, left-edge swipe back, and redesigned minimalist flagship UI (`声控远程` in Chinese / `MyRemote` in English).
+- **Pure Native iOS Client (`ios-app/`)** — SwiftUI + zero-copy Metal rendering (zero WebView), 120Hz inertial scrolling, pinch-to-zoom, left-edge swipe back, and minimalist 3-button dock.
 - **Native macOS Client (`mac-client/`)** — Control Mac from Mac with Apple Metal hardware decoding, low-latency trackpad/keyboard passthrough, and instant clipboard sync.
 - **Native Portrait Slice Mode for iPhone** — Automatically crops a crisp portrait strip (`>=1440px` wide) directly from your Mac's main display with zero virtual-display flicker, and restores all windows automatically on disconnect.
 - **Hardware Encoding & Adaptive Bitrate (`mac-agent/`)** — macOS `ScreenCaptureKit` + `VideoToolbox` H.265/H.264 hardware encoder paired with a Go `pion/webrtc/v4` agent (supports up to 60–144 FPS P2P, AIMD congestion control, freeze recovery, and seamless Wi-Fi ⇄ 5G ICE Restart).

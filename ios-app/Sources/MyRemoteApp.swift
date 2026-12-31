@@ -376,10 +376,10 @@ private struct MyRemoteOnboardingView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 9) {
                         HubBrandLogo(size: 32)
-                        Text("声控远程")
+                        Text("MyRemote")
                             .font(.system(size: 18, weight: .bold))
                             .foregroundColor(HubTheme.inkPrimary)
-                        Text("MyRemote · MIT")
+                        Text("MIT 开源")
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundColor(accent)
                             .padding(.horizontal, 8)
@@ -392,7 +392,7 @@ private struct MyRemoteOnboardingView: View {
                         Text("远在千里，")
                             .font(.system(size: 38, weight: .heavy))
                             .foregroundColor(HubTheme.inkPrimary)
-                        Text("开口即控。")
+                        Text("如在眼前。")
                             .font(.system(size: 38, weight: .heavy))
                             .foregroundStyle(
                                 LinearGradient(
@@ -403,7 +403,7 @@ private struct MyRemoteOnboardingView: View {
                             )
                     }
 
-                    Text("在 Mac 打开「声控远程被控端」，同 Wi-Fi 下无需配置任何服务器，扫一扫二维码或自动发现即可秒连。")
+                    Text("在 Mac 打开「MyRemote 被控端」，同 Wi-Fi 下无需配置任何服务器，扫一扫二维码或自动发现即可秒连。")
                         .font(.system(size: 13.5))
                         .foregroundColor(HubTheme.inkSecondary)
                         .lineSpacing(3)
