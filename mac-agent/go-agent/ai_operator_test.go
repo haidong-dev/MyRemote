@@ -162,3 +162,33 @@ func TestAIOperatorSteerQueue(t *testing.T) {
 	}
 	_ = ctx
 }
+
+func TestFastPathProxyAndInstalledApps(t *testing.T) {
+	// ASR typo "硅谷浏览器" -> Google Chrome
+	decChrome, ok := tryFastPathDecision("打开我的硅谷浏览器")
+	if !ok || decChrome.Action != "open_app" || decChrome.App != "Google Chrome" {
+		t.Fatalf("expected Google Chrome for 硅谷浏览器, got ok=%v dec=%+v", ok, decChrome)
+	}
+
+	// "把我的微信打开" natural phrasing
+	decWX, ok := tryFastPathDecision("把我的微信打开")
+	if !ok || decWX.Action != "open_app" || decWX.App != "WeChat" {
+		t.Fatalf("expected WeChat for 把我的微信打开, got ok=%v dec=%+v", ok, decWX)
+	}
+
+	// Close current window phrasing
+	decClose, ok := tryFastPathDecision("你关闭我现在这个")
+	if !ok || decClose.Action != "hotkey" {
+		t.Fatalf("expected hotkey cmd+w for 你关闭我现在这个, got ok=%v dec=%+v", ok, decClose)
+	}
+
+	// Dynamic proxy/VPN app detection when installed on this Mac (e.g. Clash Verge)
+	if installed := findInstalledAppByCandidates([]string{"Clash Verge", "ClashX Pro", "ClashX", "Surge", "V2rayU"}); installed != "" {
+		for _, phrase := range []string{"打开我的翻墙软件", "把翻墙软件打开", "打开梯子", "打开代理软件"} {
+			decProxy, ok := tryFastPathDecision(phrase)
+			if !ok || decProxy.Action != "open_app" || decProxy.App != installed {
+				t.Fatalf("phrase %q: expected %q, got ok=%v dec=%+v", phrase, installed, ok, decProxy)
+			}
+		}
+	}
+}

@@ -1208,8 +1208,8 @@ func tryFastPathDecision(instruction string) (aiModelDecision, bool) {
 		return aiModelDecision{Thought: "快路径刷新页面", Status: "刷新当前页面", Summary: "已刷新页面", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "r"}, FinishAfter: true}, true
 	case "返回", "后退", "返回上一页":
 		return aiModelDecision{Thought: "快路径返回上一页", Status: "返回上一页", Summary: "已返回上一页", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "["}, FinishAfter: true}, true
-	case "关闭标签页", "关掉这个网页", "关闭当前标签页", "关闭窗口", "关掉这个窗口":
-		return aiModelDecision{Thought: "快路径关闭当前标签/窗口", Status: "关闭当前标签页", Summary: "已关闭当前标签页", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "w"}, FinishAfter: true}, true
+	case "关闭标签页", "关掉这个网页", "关闭当前标签页", "关闭窗口", "关掉这个窗口", "关闭当前窗口", "关掉当前窗口", "关闭现在这个", "你关闭我现在这个", "关掉现在这个":
+		return aiModelDecision{Thought: "快路径关闭当前标签/窗口", Status: "关闭当前标签/窗口", Summary: "已关闭当前窗口", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "w"}, FinishAfter: true}, true
 	case "新建标签页", "新开标签页", "开个新网页":
 		return aiModelDecision{Thought: "快路径新建标签页", Status: "新建标签页", Summary: "已新建标签页", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "t"}, FinishAfter: true}, true
 	case "撤销", "撤回":
@@ -1265,52 +1265,74 @@ func tryFastPathDecision(instruction string) (aiModelDecision, bool) {
 		}
 	}
 
-	// 2. Instant single-app launch/switch (< 0.6s, FinishAfter: true), e.g. "打开微信" / "切到备忘录"
-	openPrefixes := []string{"帮我打开我的", "帮我打开", "请打开我的", "请打开", "打开我的", "打开", "切换到", "切到", "切回"}
+	// 2. Instant single-app launch/switch (< 0.6s, FinishAfter: true), e.g. "打开微信" / "打开我的翻墙软件" / "把翻墙软件打开"
+	openTarget := ""
+	openPrefixes := []string{"你帮我打开我的", "你帮我打开", "帮我打开我的", "帮我打开", "请打开我的", "请打开", "你打开我的", "你打开", "打开我的", "打开", "开一下我的", "开一下", "启动我的", "启动", "切换到", "切到", "切回"}
 	for _, p := range openPrefixes {
 		if strings.HasPrefix(s, p) {
-			target := strings.TrimSpace(strings.TrimPrefix(s, p))
-			if target != "" {
-				// Exact known app alias match
-				if mapped, ok := lookupKnownAppAlias(target); ok {
-					return aiModelDecision{
-						Thought:     "快路径直开应用",
-						Status:      "打开 " + mapped,
-						Summary:     "已打开 " + mapped,
-						Risk:        "low",
-						Action:      "open_app",
-						App:         mapped,
-						FinishAfter: true,
-					}, true
-				}
-				// Exact known popular site match
-				siteMap := map[string]string{
-					"百度":      "https://www.baidu.com",
-					"谷歌":      "https://www.google.com",
-					"google":  "https://www.google.com",
-					"知乎":      "https://www.zhihu.com",
-					"b站":      "https://www.bilibili.com",
-					"哔哩哔哩":    "https://www.bilibili.com",
-					"bilibili": "https://www.bilibili.com",
-					"github":  "https://github.com",
-					"小红书":     "https://www.xiaohongshu.com",
-					"youtube": "https://www.youtube.com",
-					"淘宝":      "https://www.taobao.com",
-					"京东":      "https://www.jd.com",
-				}
-				if siteURL, ok := siteMap[strings.ToLower(target)]; ok {
-					return aiModelDecision{
-						Thought:     "快路径直达常用网站",
-						Status:      "打开 " + target,
-						Summary:     "已打开 " + target,
-						Risk:        "low",
-						Action:      "open_url",
-						App:         "Google Chrome",
-						URL:         siteURL,
-						FinishAfter: true,
-					}, true
-				}
+			openTarget = strings.TrimSpace(strings.TrimPrefix(s, p))
+			break
+		}
+	}
+	if openTarget == "" && strings.HasSuffix(s, "打开") {
+		cand := strings.TrimSuffix(s, "打开")
+		for _, p := range []string{"你帮我把我的", "帮我把我的", "请把我的", "你把我的", "把我的", "你帮我把", "帮我把", "请把", "你把", "把"} {
+			if strings.HasPrefix(cand, p) {
+				openTarget = strings.TrimSpace(strings.TrimPrefix(cand, p))
+				break
 			}
+		}
+	}
+	if openTarget != "" {
+		// Exact known app alias or dynamic installed /Applications match
+		if mapped, ok := lookupKnownAppAlias(openTarget); ok {
+			return aiModelDecision{
+				Thought:     "快路径精准直开本机应用",
+				Status:      "打开 " + mapped,
+				Summary:     "已打开 " + mapped,
+				Risk:        "low",
+				Action:      "open_app",
+				App:         mapped,
+				FinishAfter: true,
+			}, true
+		}
+		if matched, ok := matchInstalledMacApp(openTarget); ok {
+			return aiModelDecision{
+				Thought:     "快路径匹配本机已安装应用",
+				Status:      "打开 " + matched,
+				Summary:     "已打开 " + matched,
+				Risk:        "low",
+				Action:      "open_app",
+				App:         matched,
+				FinishAfter: true,
+			}, true
+		}
+		// Exact known popular site match
+		siteMap := map[string]string{
+			"百度":       "https://www.baidu.com",
+			"谷歌":       "https://www.google.com",
+			"google":   "https://www.google.com",
+			"知乎":       "https://www.zhihu.com",
+			"b站":       "https://www.bilibili.com",
+			"哔哩哔哩":     "https://www.bilibili.com",
+			"bilibili": "https://www.bilibili.com",
+			"github":   "https://github.com",
+			"小红书":      "https://www.xiaohongshu.com",
+			"youtube":  "https://www.youtube.com",
+			"淘宝":       "https://www.taobao.com",
+			"京东":       "https://www.jd.com",
+		}
+		if siteURL, ok := siteMap[strings.ToLower(openTarget)]; ok {
+			return aiModelDecision{
+				Thought:     "快路径直达常用网站",
+				Status:      "打开 " + openTarget,
+				Summary:     "已打开 " + openTarget,
+				Risk:        "low",
+				Action:      "open_url",
+				App:         "Google Chrome",
+				URL:         siteURL,
+				FinishAfter: true,
+			}, true
 		}
 	}
 
@@ -1630,16 +1652,118 @@ func (op *aiOperator) executeAction(ctx context.Context, dec aiModelDecision, sn
 	}
 }
 
+func listInstalledMacApps() []string {
+	home, _ := os.UserHomeDir()
+	dirs := []string{"/Applications", "/System/Applications"}
+	if home != "" {
+		dirs = append(dirs, filepath.Join(home, "Applications"))
+	}
+	seen := make(map[string]bool)
+	var out []string
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			name := e.Name()
+			if !strings.HasSuffix(name, ".app") {
+				continue
+			}
+			appName := strings.TrimSuffix(name, ".app")
+			key := strings.ToLower(appName)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, appName)
+		}
+	}
+	return out
+}
+
+func findInstalledAppByCandidates(candidates []string) string {
+	installed := listInstalledMacApps()
+	if len(installed) == 0 {
+		return ""
+	}
+	byLower := make(map[string]string, len(installed))
+	for _, app := range installed {
+		byLower[strings.ToLower(app)] = app
+	}
+	for _, cand := range candidates {
+		if hit, ok := byLower[strings.ToLower(cand)]; ok {
+			return hit
+		}
+	}
+	// Substring fallback for variants like "Clash Verge Rev"
+	for _, cand := range candidates {
+		lc := strings.ToLower(cand)
+		for _, app := range installed {
+			if strings.Contains(strings.ToLower(app), lc) {
+				return app
+			}
+		}
+	}
+	return ""
+}
+
+func matchInstalledMacApp(raw string) (string, bool) {
+	q := strings.ToLower(strings.TrimSpace(raw))
+	if q == "" || len([]rune(q)) < 2 {
+		return "", false
+	}
+	installed := listInstalledMacApps()
+	for _, app := range installed {
+		if strings.ToLower(app) == q {
+			return app, true
+		}
+	}
+	// Prefix or compact match (e.g. "clashverge" -> "Clash Verge")
+	compactQ := strings.ReplaceAll(q, " ", "")
+	for _, app := range installed {
+		la := strings.ToLower(app)
+		if strings.ReplaceAll(la, " ", "") == compactQ {
+			return app, true
+		}
+	}
+	for _, app := range installed {
+		la := strings.ToLower(app)
+		if strings.HasPrefix(la, q) || strings.HasPrefix(strings.ReplaceAll(la, " ", ""), compactQ) {
+			return app, true
+		}
+	}
+	return "", false
+}
+
 func lookupKnownAppAlias(raw string) (string, bool) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return "", false
 	}
+	lower := strings.ToLower(s)
+
+	// Dynamic category lookup: proxy / VPN / scientific internet software -> resolves the actual installed client on this Mac!
+	proxyKeys := []string{"翻墙软件", "翻墙", "梯子", "梯子软件", "代理软件", "代理", "科学上网", "科学上网软件", "vpn", "小猫咪", "猫咪", "clash", "clash verge"}
+	for _, pk := range proxyKeys {
+		if lower == pk {
+			if found := findInstalledAppByCandidates([]string{
+				"Clash Verge", "Clash Verge Rev", "ClashX Pro", "ClashX", "Clash Nyanpasu",
+				"FlClash", "Mihomo Party", "Surge", "Stash", "Quantumult X",
+				"Shadowrocket", "v2rayN", "V2rayU", "Nekoray", "Hiddify", "Sing-box", "Tailscale",
+			}); found != "" {
+				return found, true
+			}
+		}
+	}
+
 	aliases := map[string]string{
 		"微信":              "WeChat",
 		"wechat":          "WeChat",
 		"浏览器":             "Google Chrome",
 		"谷歌浏览器":           "Google Chrome",
+		"硅谷浏览器":           "Google Chrome",
+		"谷歌":              "Google Chrome",
 		"chrome":          "Google Chrome",
 		"safari":          "Safari",
 		"访达":              "Finder",
@@ -1649,6 +1773,8 @@ func lookupKnownAppAlias(raw string) (string, bool) {
 		"notes":           "Notes",
 		"终端":              "Terminal",
 		"terminal":        "Terminal",
+		"iterm":           "iTerm",
+		"iterm2":          "iTerm",
 		"设置":              "System Settings",
 		"系统设置":            "System Settings",
 		"邮件":              "Mail",
@@ -1670,14 +1796,22 @@ func lookupKnownAppAlias(raw string) (string, bool) {
 		"codex":           "Codex",
 		"opencode":        "OpenCode",
 		"claude":          "Claude",
+		"chatgpt":         "ChatGPT",
+		"gemini":          "Gemini",
 		"cursor":          "Cursor",
 		"vscode":          "Visual Studio Code",
 		"剪映":              "JianyingPro",
 		"腾讯会议":            "TencentMeeting",
 		"网易云音乐":           "NeteaseMusic",
 		"wps":             "wpsoffice",
+		"词典":              "Easydict",
+		"翻译":              "Easydict",
+		"翻译软件":            "Easydict",
+		"远程软件":            "MyRemote",
+		"悠悠远程":            "UURemote",
+		"uu远程":            "UURemote",
 	}
-	if mapped, ok := aliases[strings.ToLower(s)]; ok {
+	if mapped, ok := aliases[lower]; ok {
 		return mapped, true
 	}
 	if mapped, ok := aliases[s]; ok {
@@ -1741,6 +1875,7 @@ func (op *aiOperator) queryVisionDecision(
 【原则与安全护栏】
 - 极速优先：能用 open_url 一步查出结果的绝不绕弯；浏览器切网址优先 open_url 或 hotkey ["cmd","l"]。
 - **严禁复读指令**：如果用户只是说“打开/切到某应用”（如“打开反重力”“打开微信”），一旦目标应用已打开并处于前台，必须立刻返回 done！绝对禁止把用户的“打开XX”原话输入到该应用的聊天框或输入框里！
+- **严禁张冠李戴乱开无关软件**：当用户要求打开某个软件或某类软件（如翻墙软件/代理/梯子/办公软件等）时，必须从【已运行应用】或【本机已安装应用】中匹配真正对应的应用（例如翻墙/代理对应 Clash Verge、ClashX、Surge、V2rayU 等）；**绝不允许随便找一个名字不相关的应用（例如 Antigravity）冒充打开**！如果本机列表中确实没有对应应用，必须直接返回 action: "fail" 如实告知用户未找到！
 - 严格观察最新截图判断上一步是否生效，不要重复无效操作，也不要连续超过 2 次返回 wait。
 - 涉及对外发消息点击最终发送、付款/转账、删除文件、清空、关机等高风险操作时，必须设 "risk": "high" 并写清 "risk_reason"（让用户在手机确认后再点）。普通浏览、打开软件、搜索、输入草稿均为 "risk": "low"。
 - 只输出一个合法 JSON 对象，不要输出任何额外解释，且不要填写当前 action 不需要的字段（尤其不要给 type/open_app/open_url/hotkey 填默认 x/y）。
@@ -1762,6 +1897,12 @@ func (op *aiOperator) queryVisionDecision(
 	}
 	if len(snap.RunningApps) > 0 {
 		userText.WriteString(fmt.Sprintf("【已运行应用】%s\n", strings.Join(snap.RunningApps, "、")))
+	}
+	if installedApps := listInstalledMacApps(); len(installedApps) > 0 {
+		if len(installedApps) > 60 {
+			installedApps = installedApps[:60]
+		}
+		userText.WriteString(fmt.Sprintf("【本机已安装应用】%s\n", strings.Join(installedApps, "、")))
 	}
 	if len(snap.Displays) > 1 {
 		var parts []string
