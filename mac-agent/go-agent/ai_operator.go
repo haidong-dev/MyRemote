@@ -259,16 +259,84 @@ func (op *aiOperator) cancel(reason string) {
 }
 
 func (op *aiOperator) start(taskID, instruction string) {
+	op.startWithContext(taskID, instruction, nil, nil, false, "")
+}
+
+func (op *aiOperator) steerWithAnchor(instruction string, anchorX, anchorY *float64) {
+	op.steerWithContext(instruction, anchorX, anchorY, "")
+}
+
+func (op *aiOperator) steerWithContext(instruction string, anchorX, anchorY *float64, phoneClipboard string) {
 	instruction = strings.TrimSpace(instruction)
 	if instruction == "" {
 		return
 	}
+	if anchorX != nil && anchorY != nil && *anchorX >= 0 && *anchorX <= 1 && *anchorY >= 0 && *anchorY <= 1 {
+		instruction = fmt.Sprintf("%s（用户已在屏幕上标出精确落点坐标 x=%.3f, y=%.3f，请优先操作该位置）", instruction, *anchorX, *anchorY)
+	}
+	if !op.isRunning() && strings.TrimSpace(phoneClipboard) != "" {
+		op.startWithContext("", instruction, anchorX, anchorY, false, phoneClipboard)
+		return
+	}
+	op.steer(instruction)
+}
+
+func (op *aiOperator) startWithAnchor(taskID, instruction string, anchorX, anchorY *float64, anchorCropped bool) {
+	op.startWithContext(taskID, instruction, anchorX, anchorY, anchorCropped, "")
+}
+
+func (op *aiOperator) startWithContext(taskID, instruction string, anchorX, anchorY *float64, anchorCropped bool, phoneClipboard string) {
+	instruction = strings.TrimSpace(instruction)
+	if instruction == "" {
+		return
+	}
+	rawInstruction := instruction
 	if taskID == "" {
 		taskID = fmt.Sprintf("ai_%d", time.Now().UnixMilli())
 	}
 
 	// Cancel any existing task cleanly before launching the new one.
 	op.cancel("")
+
+	// 0ms Point-and-Speak direct click fast-path when user tapped a target anchor on phone screen!
+	if anchorX != nil && anchorY != nil && *anchorX >= 0 && *anchorX <= 1 && *anchorY >= 0 && *anchorY <= 1 {
+		if fp, ok := tryAnchorDirectClickFastPath(instruction, *anchorX, *anchorY); ok {
+			ctx, cancel := context.WithCancel(context.Background())
+			op.mu.Lock()
+			op.activeTaskID = taskID
+			op.activeEngine = "fast"
+			op.activeInstruction = instruction
+			op.steerQueue = nil
+			op.cancelFn = cancel
+			op.mu.Unlock()
+			go func() {
+				defer func() {
+					op.mu.Lock()
+					if op.activeTaskID == taskID {
+						op.activeTaskID = ""
+						op.activeEngine = ""
+						op.cancelFn = nil
+					}
+					op.mu.Unlock()
+				}()
+				log.Printf("[ai-op] anchor-fast-path task=%s action=%s (%.3f,%.3f) instruction=%q", taskID, fp.Action, *anchorX, *anchorY, instruction)
+				op.emitStatusEx(taskID, "running", 1, 1, fp.Status, fp.Action, anchorX, anchorY, anchorCropped, "", "", "fast", "", fp.Thought)
+				isPortrait := op.sess != nil && op.sess.isPortraitSlice()
+				_, execErr := op.executeAction(ctx, fp, aiSnapshotResp{IsPortraitSlice: isPortrait, Cropped: anchorCropped})
+				if ctx.Err() != nil {
+					return
+				}
+				if execErr != nil {
+					op.emitStatusEx(taskID, "error", 1, 1, fmt.Sprintf("执行失败：%v", execErr), fp.Action, anchorX, anchorY, anchorCropped, "", "", "fast", "", fp.Thought)
+					return
+				}
+				op.emitStatusEx(taskID, "done", 1, 1, fp.Summary, "done", anchorX, anchorY, anchorCropped, "", "", "fast", "", fp.Thought)
+			}()
+			return
+		}
+		// For compound instructions with a pinned screen target, inject the exact normalized anchor into the instruction.
+		instruction = fmt.Sprintf("%s\n[用户已在屏幕上用手指标出精确目标位置：归一化坐标 (x=%.3f, y=%.3f)，请优先以该位置元素作为操作焦点]", instruction, *anchorX, *anchorY)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	op.mu.Lock()
@@ -279,7 +347,21 @@ func (op *aiOperator) start(taskID, instruction string) {
 	op.cancelFn = cancel
 	op.mu.Unlock()
 
-	go op.runLoop(ctx, taskID, instruction)
+	go op.runLoop(ctx, taskID, instruction, rawInstruction, phoneClipboard, anchorX, anchorY, anchorCropped)
+}
+
+func tryAnchorDirectClickFastPath(instruction string, nx, ny float64) (aiModelDecision, bool) {
+	s := strings.Trim(strings.TrimSpace(instruction), "。？！?!，, ")
+	x, y := nx, ny
+	switch s {
+	case "点这里", "点击这里", "点一下", "点这个", "点击这个", "打开这个", "选这个", "选中这个", "按这里", "按这个":
+		return aiModelDecision{Thought: "指哪打哪 0ms 直点", Status: "点击指定位置", Summary: "已点击指定位置", Risk: "low", Action: "click", X: &x, Y: &y, FinishAfter: true}, true
+	case "双击这里", "双击这个", "双击打开", "双击":
+		return aiModelDecision{Thought: "指哪打哪 0ms 双击", Status: "双击指定位置", Summary: "已双击指定位置", Risk: "low", Action: "double_click", X: &x, Y: &y, FinishAfter: true}, true
+	case "右键这里", "右键这个", "右键", "右击这里":
+		return aiModelDecision{Thought: "指哪打哪 0ms 右键", Status: "右键点击指定位置", Summary: "已右键点击指定位置", Risk: "low", Action: "right_click", X: &x, Y: &y, FinishAfter: true}, true
+	}
+	return aiModelDecision{}, false
 }
 
 func (op *aiOperator) emitStatus(
@@ -380,7 +462,7 @@ func (op *aiOperator) requestSnapshot(ctx context.Context) (aiSnapshotResp, erro
 	}
 }
 
-func (op *aiOperator) runLoop(ctx context.Context, taskID, instruction string) {
+func (op *aiOperator) runLoop(ctx context.Context, taskID, instruction, rawInstruction, phoneClipboard string, anchorX, anchorY *float64, anchorCropped bool) {
 	defer func() {
 		op.mu.Lock()
 		if op.activeTaskID == taskID {
@@ -390,6 +472,35 @@ func (op *aiOperator) runLoop(ctx context.Context, taskID, instruction string) {
 		}
 		op.mu.Unlock()
 	}()
+
+	// Route 0: Zero-latency Desktop-Hard-on-Phone Voice Engine (file transfer, drag-drop paste to app,
+	// copy/select-all/URL-to-phone, paste phone clipboard, screenshot-to-phone, window split/snap, hotkeys).
+	if anchorX != nil && anchorY != nil && (strings.Contains(rawInstruction, "粘贴") || strings.Contains(rawInstruction, "粘到") || strings.Contains(rawInstruction, "贴到")) {
+		isPortrait := op.sess != nil && op.sess.isPortraitSlice()
+		_, _ = op.executeAction(ctx, aiModelDecision{Action: "click", X: anchorX, Y: anchorY}, aiSnapshotResp{IsPortraitSlice: isPortrait, Cropped: anchorCropped})
+		time.Sleep(160 * time.Millisecond)
+	}
+	if res := op.tryDesktopVoiceOp(rawInstruction, phoneClipboard); res.Handled {
+		log.Printf("[ai-op] desktop-voice-op task=%s action=%s err=%v instruction=%q", taskID, res.Action, res.Err, rawInstruction)
+		op.emitStatusEx(taskID, "running", 1, 1, res.Status, res.Action, anchorX, anchorY, anchorCropped, "", "", "fast", res.Detail, res.Thought)
+		if ctx.Err() != nil {
+			return
+		}
+		if res.Err != nil {
+			msg := strings.TrimSpace(res.Summary)
+			if msg == "" {
+				msg = fmt.Sprintf("执行失败：%v", res.Err)
+			}
+			op.emitStatusEx(taskID, "error", 1, 1, msg, res.Action, anchorX, anchorY, anchorCropped, "", "", "fast", res.Detail, res.Thought)
+			return
+		}
+		summary := strings.TrimSpace(res.Summary)
+		if summary == "" {
+			summary = res.Status
+		}
+		op.emitStatusEx(taskID, "done", 1, 1, summary, "done", anchorX, anchorY, anchorCropped, "", "", "fast", res.Detail, res.Thought)
+		return
+	}
 
 	// Route 1: Ultra-fast 0ms single-action GUI path (open app / open site / scroll / refresh / back)
 	if fp, ok := tryFastPathDecision(instruction); ok && fp.FinishAfter {
@@ -1086,14 +1197,8 @@ func tryFastPathDecision(instruction string) (aiModelDecision, bool) {
 	if s == "" {
 		return aiModelDecision{}, false
 	}
-	// Do not fast-path compound multi-step commands.
-	for _, multi := range []string{"然后", "再", "并且", "发给", "发送", "复制", "保存", "截图", "发消息", "回复", "登录", "下载", "导出"} {
-		if strings.Contains(s, multi) {
-			return aiModelDecision{}, false
-		}
-	}
 
-	// 1. Instant system / navigation gestures (< 0.3s, FinishAfter: true)
+	// 1. Instant exact single-step system / editing / navigation gestures (< 50ms, FinishAfter: true)
 	switch s {
 	case "往下滑", "向下滑", "向下滚动", "往下滚", "翻页", "下一页":
 		return aiModelDecision{Thought: "快路径向下滚动", Status: "向下滚动", Summary: "已向下滚动", Risk: "low", Action: "scroll", DY: -520, FinishAfter: true}, true
@@ -1103,10 +1208,42 @@ func tryFastPathDecision(instruction string) (aiModelDecision, bool) {
 		return aiModelDecision{Thought: "快路径刷新页面", Status: "刷新当前页面", Summary: "已刷新页面", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "r"}, FinishAfter: true}, true
 	case "返回", "后退", "返回上一页":
 		return aiModelDecision{Thought: "快路径返回上一页", Status: "返回上一页", Summary: "已返回上一页", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "["}, FinishAfter: true}, true
-	case "关闭标签页", "关掉这个网页", "关闭当前标签页", "关闭窗口":
+	case "关闭标签页", "关掉这个网页", "关闭当前标签页", "关闭窗口", "关掉这个窗口":
 		return aiModelDecision{Thought: "快路径关闭当前标签/窗口", Status: "关闭当前标签页", Summary: "已关闭当前标签页", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "w"}, FinishAfter: true}, true
+	case "新建标签页", "新开标签页", "开个新网页":
+		return aiModelDecision{Thought: "快路径新建标签页", Status: "新建标签页", Summary: "已新建标签页", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "t"}, FinishAfter: true}, true
 	case "撤销", "撤回":
 		return aiModelDecision{Thought: "快路径撤销", Status: "撤销上一步", Summary: "已撤销", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "z"}, FinishAfter: true}, true
+	case "回车", "按回车", "确认", "确定", "按确认":
+		return aiModelDecision{Thought: "快路径按回车", Status: "按下回车", Summary: "已按回车", Risk: "low", Action: "hotkey", Keys: []string{"return"}, FinishAfter: true}, true
+	case "按ESC", "按esc", "退出全屏", "关闭弹窗":
+		return aiModelDecision{Thought: "快路径按 ESC", Status: "按下 ESC", Summary: "已按 ESC", Risk: "low", Action: "hotkey", Keys: []string{"escape"}, FinishAfter: true}, true
+	case "全选":
+		return aiModelDecision{Thought: "快路径全选", Status: "全选内容", Summary: "已全选", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "a"}, FinishAfter: true}, true
+	case "复制", "复制一下":
+		return aiModelDecision{Thought: "快路径复制", Status: "复制选中内容", Summary: "已复制", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "c"}, FinishAfter: true}, true
+	case "粘贴", "粘贴一下":
+		return aiModelDecision{Thought: "快路径粘贴", Status: "粘贴剪贴板内容", Summary: "已粘贴", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "v"}, FinishAfter: true}, true
+	case "保存", "保存一下":
+		return aiModelDecision{Thought: "快路径保存", Status: "保存当前文档", Summary: "已保存", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "s"}, FinishAfter: true}, true
+	case "切换窗口", "换个窗口", "切个窗口", "切换应用":
+		return aiModelDecision{Thought: "快路径切换窗口", Status: "切换前台应用", Summary: "已切换窗口", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "tab"}, FinishAfter: true}, true
+	case "最小化", "最小化窗口":
+		return aiModelDecision{Thought: "快路径最小化窗口", Status: "最小化当前窗口", Summary: "已最小化窗口", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "m"}, FinishAfter: true}, true
+	case "放大", "放大一点":
+		return aiModelDecision{Thought: "快路径放大", Status: "放大视图", Summary: "已放大", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "="}, FinishAfter: true}, true
+	case "缩小", "缩小一点":
+		return aiModelDecision{Thought: "快路径缩小", Status: "缩小视图", Summary: "已缩小", Risk: "low", Action: "hotkey", Keys: []string{"cmd", "-"}, FinishAfter: true}, true
+	case "静音", "关掉声音", "把声音关了":
+		return aiModelDecision{Thought: "快路径系统静音", Status: "静音 Mac", Summary: "已静音", Risk: "low", Action: "system_volume", Text: "mute", FinishAfter: true}, true
+	case "取消静音", "打开声音", "恢复声音":
+		return aiModelDecision{Thought: "快路径取消静音", Status: "取消静音", Summary: "已恢复声音", Risk: "low", Action: "system_volume", Text: "unmute", FinishAfter: true}, true
+	case "声音大一点", "调大音量", "音量大一点", "大点声":
+		return aiModelDecision{Thought: "快路径调大音量", Status: "调大音量", Summary: "已调大音量", Risk: "low", Action: "system_volume", Text: "up", FinishAfter: true}, true
+	case "声音小一点", "调小音量", "音量小一点", "小点声":
+		return aiModelDecision{Thought: "快路径调小音量", Status: "调小音量", Summary: "已调小音量", Risk: "low", Action: "system_volume", Text: "down", FinishAfter: true}, true
+	case "锁屏", "锁定屏幕", "把电脑锁了":
+		return aiModelDecision{Thought: "快路径锁屏", Status: "锁定 Mac 屏幕", Summary: "已锁屏", Risk: "low", Action: "hotkey", Keys: []string{"ctrl", "cmd", "q"}, FinishAfter: true}, true
 	case "回到桌面", "显示桌面":
 		return aiModelDecision{Thought: "快路径显示桌面", Status: "切换到桌面", Summary: "已回到桌面", Risk: "low", Action: "open_app", App: "Finder", FinishAfter: true}, true
 	case "切到副屏", "切换到副屏", "切换副屏", "切到第二个屏幕", "切换到第二个屏幕", "切到二号屏", "切到屏2", "切到2号屏", "看副屏":
@@ -1119,6 +1256,13 @@ func tryFastPathDecision(instruction string) (aiModelDecision, bool) {
 		return aiModelDecision{Thought: "快路径切换下一块屏", Status: "切换到下一块屏幕", Summary: "已切换到下一块屏幕", Risk: "low", Action: "switch_display", Text: "next", FinishAfter: true}, true
 	case "上一个屏幕", "切到上一个屏幕", "切到左边屏幕", "切到左侧屏幕", "往左切屏":
 		return aiModelDecision{Thought: "快路径切换上一块屏", Status: "切换到上一块屏幕", Summary: "已切换到上一块屏幕", Risk: "low", Action: "switch_display", Text: "prev", FinishAfter: true}, true
+	}
+
+	// Do not fast-path compound multi-step commands.
+	for _, multi := range []string{"然后", "再", "并且", "发给", "发送", "复制", "保存", "截图", "发消息", "回复", "登录", "下载", "导出"} {
+		if strings.Contains(s, multi) {
+			return aiModelDecision{}, false
+		}
 	}
 
 	// 2. Instant single-app launch/switch (< 0.6s, FinishAfter: true), e.g. "打开微信" / "切到备忘录"
@@ -1459,6 +1603,27 @@ func (op *aiOperator) executeAction(ctx context.Context, dec aiModelDecision, sn
 		}
 		sleepCtx(ctx, time.Duration(ms)*time.Millisecond)
 		return fmt.Sprintf("等待 %dms", ms), nil
+
+	case "system_volume":
+		mode := strings.ToLower(strings.TrimSpace(dec.Text))
+		var script string
+		switch mode {
+		case "mute":
+			script = "set volume with output muted"
+		case "unmute":
+			script = "set volume without output muted"
+		case "up":
+			script = "set cur to output volume of (get volume settings)\nset volume output volume (cur + 15) without output muted"
+		case "down":
+			script = "set cur to output volume of (get volume settings)\nif cur < 15 then set cur to 15\nset volume output volume (cur - 15)"
+		default:
+			return "", fmt.Errorf("unknown volume mode: %s", mode)
+		}
+		cmd := exec.CommandContext(ctx, "/usr/bin/osascript", "-e", script)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return "", fmt.Errorf("volume control failed: %v (%s)", err, strings.TrimSpace(string(out)))
+		}
+		return "系统音量：" + mode, nil
 
 	default:
 		return "", fmt.Errorf("unsupported action: %s", action)

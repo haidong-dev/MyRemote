@@ -1263,21 +1263,25 @@ func (s *ActiveSession) handleInputMessage(raw []byte) {
 			Mode      string  `json:"mode"`
 			Fps       int     `json:"fps"`
 			RttMs     float64 `json:"rttMs"`
-			ID        string  `json:"id"`
-			Text      string  `json:"text"`
-			ConfirmID string  `json:"confirm_id"`
-			Approved  bool    `json:"approved"`
+			ID             string   `json:"id"`
+			Text           string   `json:"text"`
+			PhoneClipboard string   `json:"phone_clipboard"`
+			ConfirmID      string   `json:"confirm_id"`
+			Approved       bool     `json:"approved"`
+			AnchorX        *float64 `json:"anchor_x"`
+			AnchorY        *float64 `json:"anchor_y"`
+			AnchorCropped  bool     `json:"anchor_cropped"`
 		}
 		if json.Unmarshal(trimmed, &ctrl) == nil {
 			switch ctrl.Type {
 			case "ai_command":
 				if s.aiOp != nil {
-					s.aiOp.start(ctrl.ID, ctrl.Text)
+					s.aiOp.startWithContext(ctrl.ID, ctrl.Text, ctrl.AnchorX, ctrl.AnchorY, ctrl.AnchorCropped, ctrl.PhoneClipboard)
 				}
 				return
 			case "ai_steer":
 				if s.aiOp != nil {
-					s.aiOp.steer(ctrl.Text)
+					s.aiOp.steerWithContext(ctrl.Text, ctrl.AnchorX, ctrl.AnchorY, ctrl.PhoneClipboard)
 				}
 				return
 			case "ai_cancel":

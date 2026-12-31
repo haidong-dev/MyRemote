@@ -2227,6 +2227,17 @@ final class NativeRemoteClient: NSObject, ObservableObject {
         aiState == "running" || aiState == "confirm"
     }
 
+    private func shouldAttachPhoneClipboard(for text: String) -> Bool {
+        let keywords = ["粘贴", "剪贴板", "刚复制", "手机复制", "粘到", "粘进", "贴到", "贴进", "贴过来"]
+        return keywords.contains { text.contains($0) }
+    }
+
+    private func readPhoneClipboardIfRequested(for text: String) -> String? {
+        guard shouldAttachPhoneClipboard(for: text) else { return nil }
+        guard let str = UIPasteboard.general.string, !str.isEmpty else { return nil }
+        return String(str.prefix(20000))
+    }
+
     func sendAICommand(_ rawText: String) {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -2297,6 +2308,9 @@ final class NativeRemoteClient: NSObject, ObservableObject {
             "id": taskID,
             "text": text
         ]
+        if let clip = readPhoneClipboardIfRequested(for: text) {
+            payload["phone_clipboard"] = clip
+        }
         if let pt = pinnedAnchor {
             payload["anchor_x"] = Double(pt.x)
             payload["anchor_y"] = Double(pt.y)
@@ -2353,6 +2367,9 @@ final class NativeRemoteClient: NSObject, ObservableObject {
             "type": "ai_steer",
             "text": text
         ]
+        if let clip = readPhoneClipboardIfRequested(for: text) {
+            payload["phone_clipboard"] = clip
+        }
         if let pt = pinnedAnchor {
             payload["anchor_x"] = Double(pt.x)
             payload["anchor_y"] = Double(pt.y)

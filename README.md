@@ -17,6 +17,12 @@
 
 ## Highlights
 
+- **Voice Shortcuts for Hard-on-Phone Desktop Operations (`v2.4` — 0ms Native Engine, Zero LLM API Key Required)**:
+  - **Built for Real Mobile-to-Mac Pain Points**: Copying/pasting, selecting all, dragging files into WeChat/Mail, grabbing screenshots, and arranging windows are effortless Mac-to-Mac, yet painful on a phone touchscreen. `v2.4` introduces a zero-latency native macOS desktop voice engine (`voice_desktop_ops.go` + `swift-helper`):
+    - **Find, Send & Drop Files by Voice**: Say *"send the latest Desktop file to my phone"* to stream files straight to iPhone (1-tap Save / Forward to WeChat), or *"paste the latest Desktop image into WeChat"* to drop real macOS file objects into WeChat/Mail/Lark without auto-sending (replaces cross-window drag-and-drop).
+    - **Bidirectional Clipboard & Select-All Sync**: Say *"select all and copy to phone"* or *"copy current browser URL"* to push text directly into your iPhone clipboard; say *"paste phone clipboard to Mac"* to attach your iPhone clipboard on demand and type it straight into the focused Mac field.
+    - **Instant Screenshot-to-Phone & Native Window Split**: Say *"screenshot Mac to my phone"* for a crisp JPEG transfer, or *"split WeChat and Chrome side-by-side"* / *"maximize window"* / *"save document"* / *"find in page"* for native `AXUIElement` window tiling and desktop hotkeys.
+  - **One-Tap Mobile Shortcut Grid**: 8 built-in 0ms quick-action tiles right inside the iOS Voice Command Studio for the most frequent desktop chores.
 - **Full Multi-Monitor Workstation Support (`v2.3` — Single-Window Seamless Switch + True 1:1 Multi-Window)**:
   - **True 1:1 Multi-Window Display Mapping (macOS Client)**: Click **Split Multi-Window (`分屏多窗`)** to spawn independent native Metal windows for every secondary display on your remote Mac (auto-placed onto your local secondary monitors if connected) — glide your mouse and share one keyboard across both remote screens with zero manual switching!
   - **Keyboard Shortcuts & Edge-Crossing Auto-Switch**: Press `Ctrl+Option+1..4` to jump directly to Display 1–4, `Ctrl+Option+←/→` to cycle screens, or push your cursor to the left/right screen edge to glide across remote monitors automatically.

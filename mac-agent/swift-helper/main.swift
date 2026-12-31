@@ -1930,6 +1930,102 @@ final class CaptureController: @unchecked Sendable {
         }
     }
 
+    /// Captures the current display as a crisp JPEG/PNG and streams it directly to iPhone via remote_file_*.
+    func captureAndSendScreenshotToPhone() async {
+        guard !isProcessShuttingDown() else { return }
+        let targetID = currentDisplayID
+        var cgImg: CGImage? = nil
+        if #available(macOS 14.0, *),
+           let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+           let display = content.displays.first(where: { $0.displayID == targetID }) ?? content.displays.first {
+            let filter = SCContentFilter(display: display, excludingWindows: [])
+            let cfg = SCStreamConfiguration()
+            let b = CGDisplayBounds(display.displayID)
+            let outW = min(2560, max(1280, Int(b.width * 2))) & ~1
+            let outH = max(720, Int((Double(outW) * Double(b.height) / max(1.0, Double(b.width))).rounded())) & ~1
+            cfg.width = outW
+            cfg.height = outH
+            cfg.showsCursor = true
+            cfg.pixelFormat = kCVPixelFormatType_32BGRA
+            cgImg = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+        }
+        guard let img = cgImg else {
+            writeControlJSON(["type": "remote_file_notice", "message": "Mac 截屏失败，请检查录屏权限"])
+            return
+        }
+        let rep = NSBitmapImageRep(cgImage: img)
+        guard let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.90]), !jpeg.isEmpty else {
+            return
+        }
+        let ts = Int(Date().timeIntervalSince1970)
+        InputInjector.sendImageDataToPhone(jpeg, name: "Mac截屏-\(ts).jpg")
+    }
+
+    /// Native AXUIElement window layout engine (maximize / left / right / center / split two apps side-by-side).
+    func arrangeWindows(layout: String, appLeft: String, appRight: String) {
+        let targetID = currentDisplayID
+        guard let screen = screenForDisplayID(targetID) ?? NSScreen.main else { return }
+        let primaryH = NSScreen.screens.first?.frame.height ?? screen.frame.height
+        let vis = screen.visibleFrame
+        // Convert AppKit bottom-left visibleFrame to AX top-left coordinates
+        let axTop = primaryH - (vis.origin.y + vis.size.height)
+        let axLeft = vis.origin.x
+        let axW = vis.size.width
+        let axH = vis.size.height
+
+        func setFrontWindowFrame(forAppName name: String?, rect: CGRect) {
+            if let name, !name.isEmpty {
+                activateAppByName(name)
+                usleep(220_000)
+            }
+            guard let app = NSWorkspace.shared.frontmostApplication else { return }
+            let axApp = AXUIElementCreateApplication(app.processIdentifier)
+            var winRef: CFTypeRef?
+            var targetWin: AXUIElement? = nil
+            if AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &winRef) == .success, let w = winRef {
+                targetWin = (w as! AXUIElement)
+            } else if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &winRef) == .success,
+                      let arr = winRef as? [AXUIElement], let first = arr.first {
+                targetWin = first
+            }
+            guard let win = targetWin else { return }
+            var pos = rect.origin
+            var sz = rect.size
+            if let pv = AXValueCreate(.cgPoint, &pos) {
+                AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, pv)
+            }
+            if let sv = AXValueCreate(.cgSize, &sz) {
+                AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, sv)
+            }
+            if let pv = AXValueCreate(.cgPoint, &pos) {
+                AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, pv)
+            }
+            AXUIElementPerformAction(win, kAXRaiseAction as CFString)
+        }
+
+        switch layout {
+        case "left":
+            setFrontWindowFrame(forAppName: appLeft.isEmpty ? nil : appLeft, rect: CGRect(x: axLeft, y: axTop, width: floor(axW / 2.0), height: axH))
+        case "right":
+            let half = floor(axW / 2.0)
+            setFrontWindowFrame(forAppName: appRight.isEmpty ? nil : appRight, rect: CGRect(x: axLeft + half, y: axTop, width: axW - half, height: axH))
+        case "center":
+            let cw = floor(axW * 0.78)
+            let ch = floor(axH * 0.84)
+            setFrontWindowFrame(forAppName: nil, rect: CGRect(x: axLeft + floor((axW - cw) / 2.0), y: axTop + floor((axH - ch) / 2.0), width: cw, height: ch))
+        case "split":
+            let half = floor(axW / 2.0)
+            if !appLeft.isEmpty {
+                setFrontWindowFrame(forAppName: appLeft, rect: CGRect(x: axLeft, y: axTop, width: half, height: axH))
+            }
+            if !appRight.isEmpty {
+                setFrontWindowFrame(forAppName: appRight, rect: CGRect(x: axLeft + half, y: axTop, width: axW - half, height: axH))
+            }
+        default: // maximize
+            setFrontWindowFrame(forAppName: nil, rect: CGRect(x: axLeft, y: axTop, width: axW, height: axH))
+        }
+    }
+
     func switchDisplayByCommand(index: Int, direction: String) async {
         guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return }
         let sorted = content.displays.sorted {
@@ -3564,6 +3660,7 @@ final class InputInjector: @unchecked Sendable {
                 return
             }
             let autoPaste = (dict["autoPaste"] as? Bool) ?? true
+            let clipboardOnly = (dict["clipboardOnly"] as? Bool) ?? false
             fileIOQueue.async {
                 guard !isProcessShuttingDown() else { return }
                 let joined = chunks.joined()
@@ -3586,12 +3683,14 @@ final class InputInjector: @unchecked Sendable {
                 }
                 do {
                     try fileData.write(to: target)
-                    if autoPaste {
+                    if autoPaste || clipboardOnly {
                         Self.performLocalClipboardWrite {
                             let pb = NSPasteboard.general
                             pb.clearContents()
                             pb.writeObjects([target as NSURL])
                         }
+                    }
+                    if autoPaste {
                         if NSWorkspace.shared.frontmostApplication?.bundleIdentifier != "com.apple.finder" {
                             InputInjector.focusBestTextInputIfNeeded()
                         }
@@ -3607,7 +3706,7 @@ final class InputInjector: @unchecked Sendable {
                             up.post(tap: .cghidEventTap)
                         }
                     }
-                    logErr("Staged & pasted file \(target.lastPathComponent) (\(fileData.count) bytes, autoPaste=\(autoPaste))")
+                    logErr("Staged & pasted file \(target.lastPathComponent) (\(fileData.count) bytes, autoPaste=\(autoPaste), clipboardOnly=\(clipboardOnly))")
                     writeControlJSON(["type": "file_saved", "ok": true, "name": target.lastPathComponent, "pasted": autoPaste])
                 } catch {
                     logErr("Failed saving dropped file: \(error.localizedDescription)")
@@ -3635,6 +3734,45 @@ final class InputInjector: @unchecked Sendable {
                 DispatchQueue.main.async {
                     controller.activateAppByName(appName)
                 }
+            }
+        case "ai_send_file_to_phone":
+            if let filePath = dict["path"] as? String, !filePath.isEmpty {
+                Self.sendLocalFileToPhone(path: filePath)
+            }
+        case "ai_paste_file_to_app":
+            if let filePath = dict["path"] as? String, !filePath.isEmpty {
+                let targetApp = (dict["app"] as? String) ?? ""
+                Self.pasteLocalFileToApp(path: filePath, appName: targetApp, controller: controller)
+            }
+        case "ai_screenshot_to_phone":
+            Task { await controller.captureAndSendScreenshotToPhone() }
+        case "ai_copy_to_phone":
+            let selectAll = (dict["select_all"] as? Bool) ?? false
+            let copyURL = (dict["copy_url"] as? Bool) ?? false
+            Self.aiInputQueue.async {
+                guard !isProcessShuttingDown() else { return }
+                Self.releaseAllModifiers()
+                if copyURL {
+                    Self.postPrivateHotkey(keys: ["cmd", "l"])
+                    usleep(130_000)
+                    Self.postPrivateHotkey(keys: ["cmd", "c"])
+                } else if selectAll {
+                    Self.postPrivateHotkey(keys: ["cmd", "a"])
+                    usleep(130_000)
+                    Self.postPrivateHotkey(keys: ["cmd", "c"])
+                } else {
+                    Self.postPrivateHotkey(keys: ["cmd", "c"])
+                }
+                usleep(220_000)
+                let copied = NSPasteboard.general.string(forType: .string) ?? ""
+                writeControlJSON(["type": "clipboard_data", "text": copied, "auto": false])
+            }
+        case "ai_window_arrange":
+            let layout = (dict["layout"] as? String) ?? "maximize"
+            let appLeft = (dict["app_left"] as? String) ?? ""
+            let appRight = (dict["app_right"] as? String) ?? ""
+            DispatchQueue.main.async {
+                controller.arrangeWindows(layout: layout, appLeft: appLeft, appRight: appRight)
             }
         case "ai_highlight":
             guard let x = (dict["x"] as? NSNumber)?.doubleValue,
@@ -4172,6 +4310,64 @@ final class InputInjector: @unchecked Sendable {
             writeControlJSON(["type": "remote_file_empty"])
         }
         return false
+    }
+
+    /// Streams any local Mac file (<= 25MB) directly to the connected iPhone over the existing remote_file_* protocol.
+    static func sendLocalFileToPhone(path: String) {
+        let url = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            writeControlJSON(["type": "remote_file_notice", "message": "未找到文件：\(url.lastPathComponent)"])
+            return
+        }
+        guard let data = try? Data(contentsOf: url) else {
+            writeControlJSON(["type": "remote_file_notice", "message": "无法读取文件：\(url.lastPathComponent)"])
+            return
+        }
+        let maxBytes = 25 * 1024 * 1024
+        if data.count > maxBytes {
+            let mb = String(format: "%.1f", Double(data.count) / (1024.0 * 1024.0))
+            writeControlJSON(["type": "remote_file_notice", "message": "文件超过 25MB 上限（\(mb) MB）"])
+            return
+        }
+        let ext = url.pathExtension.lowercased()
+        let isImage = ["png", "jpg", "jpeg", "webp", "heic", "gif", "bmp"].contains(ext)
+        let tid = nextTransferID()
+        let name = url.lastPathComponent
+        fileTransferQueue.async {
+            Self.streamDataToPhone(data: data, name: name, isImage: isImage, transferID: tid)
+        }
+    }
+
+    static func sendImageDataToPhone(_ data: Data, name: String) {
+        let tid = nextTransferID()
+        fileTransferQueue.async {
+            Self.streamDataToPhone(data: data, name: name, isImage: true, transferID: tid)
+        }
+    }
+
+    /// Replaces impossible touchscreen drag-and-drop: puts a real NSURL file object on macOS Pasteboard,
+    /// activates the target app (e.g. WeChat / DingTalk / Mail / Chrome / Finder), and presses Cmd+V safely!
+    static func pasteLocalFileToApp(path: String, appName: String, controller: CaptureController) {
+        let url = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        if !appName.isEmpty {
+            DispatchQueue.main.async {
+                controller.activateAppByName(appName)
+            }
+        }
+        aiInputQueue.async {
+            guard !isProcessShuttingDown() else { return }
+            if !appName.isEmpty {
+                usleep(320_000)
+            }
+            DispatchQueue.main.sync {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.writeObjects([url as NSURL])
+            }
+            usleep(120_000)
+            Self.postPrivateHotkey(keys: ["cmd", "v"])
+        }
     }
 
     private static func streamDataToPhone(data: Data, name: String, isImage: Bool, transferID: Int) {

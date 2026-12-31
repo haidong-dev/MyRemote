@@ -34,6 +34,25 @@ struct NativeRemoteWorkspace: View {
     @State private var holdRecordWorkItem: DispatchWorkItem? = nil
     @State private var isPointToSpeakArmed: Bool = false
 
+    private struct DesktopVoiceShortcut: Identifiable {
+        let id: String
+        let icon: String
+        let title: String
+        let command: String
+        let tint: Color
+    }
+
+    private static let desktopVoiceShortcuts: [DesktopVoiceShortcut] = [
+        DesktopVoiceShortcut(id: "send_latest_file", icon: "doc.badge.arrow.up", title: "传桌面最新文件", command: "把桌面最新文件传到我手机", tint: Color(red: 56/255, green: 189/255, blue: 248/255)),
+        DesktopVoiceShortcut(id: "copy_all_to_phone", icon: "doc.on.clipboard", title: "全选复制到手机", command: "全选复制当前内容到手机", tint: Color(red: 52/255, green: 211/255, blue: 153/255)),
+        DesktopVoiceShortcut(id: "paste_phone_clip", icon: "arrow.down.doc.fill", title: "粘贴手机剪贴板", command: "把手机剪贴板粘贴到电脑", tint: Color(red: 129/255, green: 140/255, blue: 248/255)),
+        DesktopVoiceShortcut(id: "screenshot_to_phone", icon: "camera.viewfinder", title: "截电脑屏发手机", command: "把电脑当前画面截个图发我手机", tint: Color(red: 251/255, green: 191/255, blue: 36/255)),
+        DesktopVoiceShortcut(id: "copy_url", icon: "link", title: "复制当前网址", command: "复制当前浏览器网址给我", tint: Color(red: 34/255, green: 211/255, blue: 238/255)),
+        DesktopVoiceShortcut(id: "drop_img_wechat", icon: "paperplane.fill", title: "最新图粘到微信", command: "把桌面最新图片粘到微信", tint: Color(red: 34/255, green: 197/255, blue: 94/255)),
+        DesktopVoiceShortcut(id: "split_window", icon: "rectangle.split.2x1.fill", title: "微信浏览器分屏", command: "把微信和浏览器左右分屏", tint: Color(red: 192/255, green: 132/255, blue: 252/255)),
+        DesktopVoiceShortcut(id: "save_doc", icon: "square.and.arrow.down.fill", title: "保存当前文档", command: "保存当前文档", tint: Color(red: 96/255, green: 165/255, blue: 250/255))
+    ]
+
     private let accent = Color(red: 37/255, green: 99/255, blue: 235/255)
 
     var body: some View {
@@ -199,12 +218,11 @@ struct NativeRemoteWorkspace: View {
         .sheet(isPresented: $showTipsSheet) {
             NavigationStack {
                 VStack(alignment: .leading, spacing: 14) {
-                    heroTip(key: "按住说话", text: "按住底部语音按钮直接说话松手即发；AI 执行中按住说话可随时「插话纠偏」")
-                    heroTip(key: "反重力", text: "文件、代码、脚本与深度任务自动派给本机谷歌反重力执行，界面点击支持控件树精准加速")
-                    heroTip(key: "手动模式", text: "点右下角低调「手动」入口，随时展开应用、相册与抽屉")
-                    heroTip(key: "单指滑", text: "上下左右滚动页面，碰屏幕随时接管 AI 视觉操作")
-                    heroTip(key: "长按", text: "松手弹出右键菜单，按住拖动即划选复制")
-                    heroTip(key: "右滑", text: "从屏幕最左边缘向右滑返回")
+                    heroTip(key: "传文件", text: "说「把桌面最新文件/PDF/截图发我手机」或「把桌面最新图粘到微信」，替代手机难拖拽")
+                    heroTip(key: "复制粘贴", text: "说「全选复制到手机」「复制当前网址」「把手机剪贴板粘贴到电脑」，跨端秒同步")
+                    heroTip(key: "窗口分屏", text: "说「把微信和浏览器左右分屏」「最大化当前窗口」「保存当前文档」，省去小屏点按")
+                    heroTip(key: "按住说话", text: "按住底部按钮说话松手即发；复杂任务自动交由本机反重力或视觉代理完成")
+                    heroTip(key: "手动模式", text: "点右下角「手动」随时查看实时桌面，单指滚动、长按右键、边缘右滑返回")
                     Spacer()
                     Text("声控远程 · MyRemote 开源项目")
                         .font(.system(size: 12))
@@ -397,16 +415,16 @@ struct NativeRemoteWorkspace: View {
                                         )
                                 }
 
-                                Text("动口不动手，进入即直达语音指令思考台。自动分流极速直达、谷歌反重力与视觉代理，也随时一键切入手动画面。")
+                                Text("手机远程难拖拽、难划选、难找文件？开口一句话，电脑毫秒代劳传文件、跨端复制粘贴、截屏回传与窗口分屏，也随时一键切入手动桌面。")
                                     .font(.system(size: 13))
                                     .lineSpacing(4)
                                     .foregroundColor(Color(red: 203/255, green: 213/255, blue: 225/255))
                                     .fixedSize(horizontal: false, vertical: true)
 
                                 HStack(spacing: 8) {
-                                    heroEngineChip(icon: "bolt.fill", title: "极速直达", tint: Color(red: 56/255, green: 189/255, blue: 248/255))
-                                    heroEngineChip(icon: "cpu.fill", title: "谷歌反重力", tint: Color(red: 196/255, green: 181/255, blue: 253/255))
-                                    heroEngineChip(icon: "eye.fill", title: "视觉代理", tint: Color(red: 52/255, green: 211/255, blue: 153/255))
+                                    heroEngineChip(icon: "doc.on.doc.fill", title: "文件/剪贴板", tint: Color(red: 56/255, green: 189/255, blue: 248/255))
+                                    heroEngineChip(icon: "rectangle.split.2x1.fill", title: "截屏/分屏", tint: Color(red: 52/255, green: 211/255, blue: 153/255))
+                                    heroEngineChip(icon: "cpu.fill", title: "反重力代理", tint: Color(red: 196/255, green: 181/255, blue: 253/255))
                                 }
                                 .padding(.top, 2)
                             }
@@ -1187,38 +1205,73 @@ struct NativeRemoteWorkspace: View {
                             }
 
                             VStack(spacing: 8) {
-                                Text("说一句话，Mac 自动完成")
-                                    .font(.system(size: 21, weight: .bold))
+                                Text("手机难操作的，开口交给电脑")
+                                    .font(.system(size: 20.5, weight: .bold))
                                     .foregroundColor(.white)
-                                Text("无需盯着电脑屏幕手点，这里实时呈现 AI 的思考与每一步操作过程")
-                                    .font(.system(size: 13))
+                                Text("传文件、跨端复制粘贴、拖图进微信、截屏与窗口分屏——说一句或点一下，Mac 毫秒直达完成")
+                                    .font(.system(size: 12.8))
                                     .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
                                     .multilineTextAlignment(.center)
                                     .lineSpacing(3)
-                                    .padding(.horizontal, 24)
+                                    .padding(.horizontal, 22)
                             }
 
-                            // 3-Engine Capability Summary Cards
-                            VStack(spacing: 10) {
-                                aiCapabilityRow(
-                                    icon: "bolt.fill",
-                                    tint: Color(red: 56/255, green: 189/255, blue: 248/255),
-                                    title: "极速直达",
-                                    desc: "打开微信 / 反重力、查天气、搜网页、滚屏刷新，亚秒完成"
-                                )
-                                aiCapabilityRow(
-                                    icon: "cpu.fill",
-                                    tint: Color(red: 167/255, green: 139/255, blue: 250/255),
-                                    title: "谷歌反重力本地智能体",
-                                    desc: "整理文件、改代码、跑命令、查进展、调 Skill，后台深度执行"
-                                )
-                                aiCapabilityRow(
-                                    icon: "eye.fill",
-                                    tint: Color(red: 52/255, green: 211/255, blue: 153/255),
-                                    title: "视觉代理操机",
-                                    desc: "自动看屏定位按钮、填表与交互，高风险操作弹窗等你确认"
-                                )
+                            // 2-Column High-Frequency "Hard-on-Phone" One-Tap Desktop Shortcuts
+                            VStack(alignment: .leading, spacing: 9) {
+                                HStack {
+                                    Text("高频手机难操作 · 点一下或开口说")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
+                                    Spacer()
+                                    Text("0ms 直达")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                        .foregroundColor(Color(red: 56/255, green: 189/255, blue: 248/255))
+                                }
+                                .padding(.horizontal, 2)
+
+                                LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 9) {
+                                    ForEach(Self.desktopVoiceShortcuts) { item in
+                                        Button {
+                                            client.sendAICommand(item.command)
+                                        } label: {
+                                            HStack(spacing: 8) {
+                                                Image(systemName: item.icon)
+                                                    .font(.system(size: 13.5, weight: .bold))
+                                                    .foregroundColor(item.tint)
+                                                    .frame(width: 28, height: 28)
+                                                    .background(item.tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                                Text(item.title)
+                                                    .font(.system(size: 13, weight: .semibold))
+                                                    .foregroundColor(.white)
+                                                    .lineLimit(1)
+                                                    .minimumScaleFactor(0.86)
+                                                Spacer(minLength: 0)
+                                            }
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 10)
+                                            .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                                            .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.white.opacity(0.09), lineWidth: 0.7))
+                                        }
+                                        .buttonStyle(CardPressScaleStyle())
+                                    }
+                                }
                             }
+                            .padding(.horizontal, 18)
+
+                            // Compact natural-speech hint strip
+                            HStack(spacing: 8) {
+                                Image(systemName: "waveform.circle.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundColor(Color(red: 167/255, green: 139/255, blue: 250/255))
+                                Text("也可自由开口：如「把下载里的报价单发我手机」「把下载最新文件移到桌面」「页内搜索合同」")
+                                    .font(.system(size: 11.5))
+                                    .foregroundColor(Color(red: 148/255, green: 163/255, blue: 184/255))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.06), lineWidth: 0.6))
                             .padding(.horizontal, 18)
 
                             // One-tap recent commands if available
@@ -1291,6 +1344,39 @@ struct NativeRemoteWorkspace: View {
                                 proxy.scrollTo("ai_timeline_bottom", anchor: .bottom)
                             }
                         }
+                    }
+
+                    // Ultra-slim 1-row quick desktop shortcuts strip right above the bottom bar
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 7) {
+                            ForEach(Self.desktopVoiceShortcuts) { item in
+                                Button {
+                                    client.sendAICommand(item.command)
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: item.icon)
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(item.tint)
+                                        Text(item.title)
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundColor(Color(red: 226/255, green: 232/255, blue: 240/255))
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6.5)
+                                    .background(Color.white.opacity(0.065), in: Capsule())
+                                    .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 0.7))
+                                }
+                                .buttonStyle(CardPressScaleStyle())
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                    }
+                    .overlay(alignment: .top) {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.06))
+                            .frame(height: 0.6)
                     }
                 }
             }
@@ -2040,7 +2126,7 @@ struct NativeRemoteWorkspace: View {
                 TextField(
                     "",
                     text: $voiceCommandDraft,
-                    prompt: Text("例如：打开微信 / 查一下杭州明天天气…").foregroundColor(Color(red: 100/255, green: 116/255, blue: 139/255)),
+                    prompt: Text("例如：把桌面最新文件发我手机 / 粘贴手机剪贴板 / 分屏…").foregroundColor(Color(red: 100/255, green: 116/255, blue: 139/255)),
                     axis: .vertical
                 )
                 .lineLimit(1...4)
